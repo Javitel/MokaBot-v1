@@ -37,9 +37,10 @@ jobs:
   testflight:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.ios == 'true'
-    # The newest macOS image: it carries the newest Xcode (see "Select the
-    # newest Xcode"). App Store Connect requires a recent iOS SDK.
-    runs-on: macos-26
+    # GitHub's Xcode 27 image (public preview; macos-26 only has Xcode 26,
+    # up to the iOS 26.5 SDK): App Store Connect requires the iOS 27 SDK from
+    # April 2027. "Select the newest Xcode" picks the newest one on it.
+    runs-on: xcode-27
     env:
       BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
       TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
