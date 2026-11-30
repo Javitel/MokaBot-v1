@@ -13,12 +13,17 @@
 // direction and A, for example). Colours follow the moka's button colour.
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <SPI.h>
 #include <SD.h>
 #include <Arduino_GFX_Library.h>
 #include "gameboy.hpp"
 #include "gameboyCore.h"
-#include "devices/jc3248w535.hpp"
+#include "gameboyLink.h"
+#include "devices/beep.hpp"
+#include <Preferences.h>
+#include "devices/canvasDisplay.hpp"
+#include "devices/touchInput.hpp"
 #include "logic/moka.hpp"
 #include "taskCores.hpp"
 #include "ui/ui.h"
@@ -73,6 +78,8 @@ extern SemaphoreHandle_t lvglMutex;   // main.cpp
 #define COLOR_LABEL   0xFFFF
 #define COLOR_TEXT    0xFFFF
 #define COLOR_DIM     0x8410
+#define COLOR_LINKED  0x07E0
+#define COLOR_WARN    0xFD20
 
 static Arduino_GFX *gfx = nullptr;
 static void waitDisplayIdle();
@@ -115,8 +122,11 @@ static void setColours() {
 // The emulator draws into frameWork (internal RAM, cheap); a finished frame
 // is copied to frameShown for the display task (see displayTask), which
 // scales it into the screen and sends it while the next frames run.
-static uint8_t frameWork[GB_SCREEN_WIDTH * GB_SCREEN_HEIGHT];
-static uint8_t frameShown[GB_SCREEN_WIDTH * GB_SCREEN_HEIGHT];
+// Both allocated when a game starts (internal RAM, fast), so they take no
+// memory while MokaBot runs normally.
+#define FRAME_BYTES (GB_SCREEN_WIDTH * GB_SCREEN_HEIGHT)
+static uint8_t *frameWork = nullptr;
+static uint8_t *frameShown = nullptr;
 
 extern "C" void gbcoreDrawLine(const uint8_t *pixels, uint8_t line) {
   memcpy(frameWork + line * GB_SCREEN_WIDTH, pixels, GB_SCREEN_WIDTH);
@@ -134,7 +144,7 @@ static Touches touches;
 
 static void readTouches() {
   Touches fresh;
-  int count = displayReadTouchPoints(fresh.x, fresh.y, 2);
+  int count = gameReadTouchPoints(fresh.x, fresh.y, 2);
   if (count < 0) return;
   fresh.count = count;
   touches = fresh;
@@ -204,10 +214,18 @@ static void centredText(const char *text, int16_t cx, int16_t cy, uint8_t size, 
 #define ID_B        7
 #define ID_SELECT   8
 #define ID_START    9
+#define ID_LINK     10
 #define ID_OUTLINE  14
 #define ID_LABEL    15
 #define OVER_GAME_ALPHA   0.45f   // controls over the game: 45 % control, 55 % game
 #define LABEL_ALPHA       0.85f
+
+// In-game LINK button, top right above A: shows the PIN like a channel,
+// green while linked. Tapping it pauses the game for the PIN screen.
+#define GAME_LINK_X  404
+#define GAME_LINK_Y  22
+#define GAME_LINK_W  72
+#define GAME_LINK_H  50
 
 static uint8_t *overlay = nullptr;        // screenWidth x GAME_H ids, column by column
 static uint8_t columnHasOverlay[screenWidth];
@@ -224,8 +242,11 @@ static void centredTextOn(Arduino_GFX *on, const char *text, int16_t cx, int16_t
   on->print(text);
 }
 
+// The PIN the LINK button shows (the linked one, or the last one used).
+static const char *shownPin();
+
 static bool buildOverlay() {
-  overlay = (uint8_t *)ps_malloc((size_t)screenWidth * GAME_H);
+  if (!overlay) overlay = (uint8_t *)ps_malloc((size_t)screenWidth * GAME_H);
   if (!overlay) return false;
   // Rasterised with Arduino_GFX into a throwaway canvas (no panel), using the
   // ids as colours, then turned into the column order the blit reads.
@@ -259,6 +280,10 @@ static bool buildOverlay() {
   mask->fillRoundRect(START_X, SMALL_Y + oy, SMALL_W, SMALL_H, 8, ID_START);
   centredTextOn(mask, "START", START_X + SMALL_W / 2, SMALL_Y + SMALL_H / 2 + oy, 1, ID_LABEL);
 
+  mask->fillRoundRect(GAME_LINK_X, GAME_LINK_Y + oy, GAME_LINK_W, GAME_LINK_H, 8, ID_LINK);
+  centredTextOn(mask, "LINK", GAME_LINK_X + GAME_LINK_W / 2, GAME_LINK_Y + 13 + oy, 1, ID_LABEL);
+  centredTextOn(mask, shownPin(), GAME_LINK_X + GAME_LINK_W / 2, GAME_LINK_Y + 33 + oy, 2, ID_LABEL);
+
   const uint16_t *pixels = mask->getFramebuffer();
   for (int16_t x = 0; x < screenWidth; x++) {
     columnHasOverlay[x] = 0;
@@ -287,6 +312,9 @@ static void buildColourTable(uint8_t pressed) {
     for (int b = 0; b < 4; b++) colourTable[body.id][b] = rgb565(mixRgb(base[b], c, OVER_GAME_ALPHA));
     colourTable[body.id][4] = rgb565(c);
   }
+  uint32_t link = linkState() == LINK_LINKED ? 0x00B000 : buttonRgb;
+  for (int b = 0; b < 4; b++) colourTable[ID_LINK][b] = rgb565(mixRgb(base[b], link, OVER_GAME_ALPHA));
+  colourTable[ID_LINK][4] = rgb565(link);
   for (int b = 0; b < 5; b++) {
     colourTable[ID_OUTLINE][b] = rgb565(mixRgb(base[b], 0x000000, b < 4 ? 0.6f : 1.0f));
     colourTable[ID_LABEL][b] = rgb565(mixRgb(base[b], 0xFFFFFF, b < 4 ? LABEL_ALPHA : 1.0f));
@@ -309,13 +337,50 @@ static TaskHandle_t displayTaskHandle = nullptr;
 static volatile bool displayBusy = false;
 static volatile uint8_t displayButtons = 0;   // controls to show lit
 
+// Link indicator under the game, right side: "Link 4821: kitchen #3F2A"
+// (green while linked), "Link 4821: lost", or nothing. Drawn by the display
+// task when it changes (it is outside the band the blit rewrites).
+// Set to have the display task redraw everything it owns (after the PIN
+// screen covered the game).
+static volatile bool displayFullRedraw = false;
+static int indicatorShownState = -1;
+
+static void drawLinkIndicator() {
+  int &shownState = indicatorShownState;
+  static char shownText[64] = "";
+  LinkState st = linkState();
+  char text[64] = "";
+  if (st == LINK_LINKED) snprintf(text, sizeof(text), "Link %s: %s", linkPin(), linkPartnerLabel());
+  else if (st == LINK_LOST) snprintf(text, sizeof(text), "Link %s: lost", linkPin());
+  if ((int)st == shownState && strcmp(text, shownText) == 0) return;
+  shownState = st;
+  strlcpy(shownText, text, sizeof(shownText));
+  gfx->fillRect(300, GAME_Y + GAME_H + 2, 180, 14, COLOR_BG);
+  if (!text[0]) return;
+  int16_t bx, by;
+  uint16_t w, h;
+  gfx->setTextSize(1);
+  gfx->getTextBounds(text, 0, 0, &bx, &by, &w, &h);
+  gfx->setTextColor(st == LINK_LINKED ? COLOR_LINKED : COLOR_WARN);
+  gfx->setCursor(476 - w, GAME_Y + GAME_H + 5);
+  gfx->print(text);
+}
+
 static void displayTask(void *param) {
   uint8_t tableButtons = 0xFF;
+  bool tableLinked = false;
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (displayFullRedraw) {
+      displayFullRedraw = false;
+      tableButtons = 0xFF;          // controls outside the game drawn again
+      indicatorShownState = -1;     // link indicator drawn again
+    }
+    drawLinkIndicator();
     uint8_t buttons = displayButtons;
-    bool changed = buttons != tableButtons;
-    if (changed) { buildColourTable(buttons); tableButtons = buttons; }
+    bool linked = linkState() == LINK_LINKED;
+    bool changed = buttons != tableButtons || linked != tableLinked;
+    if (changed) { buildColourTable(buttons); tableButtons = buttons; tableLinked = linked; }
     displayGameBlit(frameShown, GB_SCREEN_WIDTH, GB_SCREEN_HEIGHT, GAME_X, GAME_Y, overlay, columnHasOverlay,
                     colourTable, changed);
     gfx->flush();
@@ -327,7 +392,7 @@ static void displayTask(void *param) {
 // the previous one (then this frame is not shown).
 static bool showFrame(uint8_t buttons) {
   if (displayBusy) return false;
-  memcpy(frameShown, frameWork, sizeof(frameShown));
+  memcpy(frameShown, frameWork, FRAME_BYTES);
   displayButtons = buttons;
   displayBusy = true;
   xTaskNotifyGive(displayTaskHandle);
@@ -405,8 +470,220 @@ static void scanRoms() {
 #define LIST_TOP      56
 #define LIST_ROW_H    38
 
+// ---- Link button (game list) and PIN screen ----------------------------------
+
+#define LINK_BUTTON_X  384
+#define LINK_BUTTON_Y  4
+#define LINK_BUTTON_W  92
+#define LINK_BUTTON_H  40
+
+static char savedPin[5] = "";   // last PIN used (remembered)
+
+static void loadSavedPin() {
+  Preferences prefs;
+  prefs.begin("gameboy", true);
+  String value = prefs.getString("linkPin", "");
+  prefs.end();
+  if (value.length() == 4) strlcpy(savedPin, value.c_str(), sizeof(savedPin));
+}
+
+static void savePin(const char *pin) {
+  strlcpy(savedPin, pin, sizeof(savedPin));
+  Preferences prefs;
+  prefs.begin("gameboy", false);
+  prefs.putString("linkPin", pin);
+  prefs.end();
+}
+
+static bool inRect(int16_t x, int16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
+  return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+static const char *shownPin() {
+  return linkState() == LINK_LINKED ? linkPin() : (savedPin[0] ? savedPin : "----");
+}
+
+// The PIN like a channel: "Link 4821" (linked: green), "Link ----" (none).
+static void drawLinkButton() {
+  bool linked = linkState() == LINK_LINKED;
+  const char *pin = linked ? linkPin() : (savedPin[0] ? savedPin : "----");
+  gfx->fillRoundRect(LINK_BUTTON_X, LINK_BUTTON_Y, LINK_BUTTON_W, LINK_BUTTON_H, 8, linked ? COLOR_LINKED : COLOR_BUTTON);
+  centredText(linked ? "LINKED" : "LINK", LINK_BUTTON_X + LINK_BUTTON_W / 2, LINK_BUTTON_Y + 11, 1, linked ? COLOR_BG : COLOR_LABEL);
+  centredText(pin, LINK_BUTTON_X + LINK_BUTTON_W / 2, LINK_BUTTON_Y + 27, 2, linked ? COLOR_BG : COLOR_LABEL);
+}
+
+// Keypad layout
+#define KEY_W     70
+#define KEY_H     50
+#define KEY_GAP   6
+#define KEYS_X    16
+#define KEYS_Y    74
+static const char *const KEY_LABELS[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK" };
+
+static int keyAt(int16_t x, int16_t y) {
+  for (int k = 0; k < 12; k++) {
+    int16_t kx = KEYS_X + (k % 3) * (KEY_W + KEY_GAP), ky = KEYS_Y + (k / 3) * (KEY_H + KEY_GAP);
+    if (inRect(x, y, kx, ky, KEY_W, KEY_H)) return k;
+  }
+  return -1;
+}
+
+#define PANEL_X     262
+#define BACK_X      PANEL_X
+#define BACK_Y      262
+#define BACK_W      100
+#define BACK_H      44
+#define UNLINK_X    (PANEL_X + 112)
+
+static void drawPinEntry(const char *entry) {
+  gfx->fillRect(KEYS_X, 30, 3 * KEY_W + 2 * KEY_GAP, 40, COLOR_BG);
+  char shown[8];
+  for (int k = 0; k < 4; k++) shown[k] = entry[k] ? entry[k] : '_';
+  shown[4] = '\0';
+  char spaced[10];
+  snprintf(spaced, sizeof(spaced), "%c %c %c %c", shown[0], shown[1], shown[2], shown[3]);
+  centredText(spaced, KEYS_X + (3 * KEY_W + 2 * KEY_GAP) / 2, 50, 3, COLOR_TEXT);
+}
+
+// What surrounds the game picture: the title (the display task draws the
+// controls, the LINK button and the link indicator).
+static void drawGameChrome(const char *title) {
+  gfx->fillScreen(COLOR_BG);
+  centredText(title, 240, GAME_Y + GAME_H + 8, 1, COLOR_DIM);
+}
+
+// Prints text from (x, y), wrapping between words at maxChars characters.
+static void printWrapped(const char *text, int16_t x, int16_t y, int maxChars, uint8_t size, uint16_t colour) {
+  gfx->setTextSize(size);
+  gfx->setTextColor(colour);
+  char line[64];
+  while (*text) {
+    int length = strlen(text);
+    int take = length <= maxChars ? length : maxChars;
+    if (take < length) {
+      int cut = take;
+      while (cut > 0 && text[cut] != ' ') cut--;
+      if (cut > 0) take = cut;
+    }
+    if (take > (int)sizeof(line) - 1) take = sizeof(line) - 1;
+    memcpy(line, text, take);
+    line[take] = '\0';
+    gfx->setCursor(x, y);
+    gfx->print(line);
+    text += take;
+    while (*text == ' ') text++;
+    y += 10 * size;
+  }
+}
+
+// Right panel: what the link is doing.
+static void drawLinkStatus() {
+  gfx->fillRect(PANEL_X, 30, 480 - PANEL_X, 226, COLOR_BG);
+  char line[64];
+  gfx->setTextSize(2);
+  gfx->setCursor(PANEL_X, 40);
+  LinkState st = linkState();
+  uint16_t colour = COLOR_TEXT;
+  const char *head = "", *detail = "";
+  switch (st) {
+    case LINK_IDLE:        head = "Not linked"; detail = "Type the same PIN on both boards, then OK."; break;
+    case LINK_CHECKING:    head = "Checking PIN..."; detail = "Is another pair using it?"; break;
+    case LINK_SEARCHING:   head = "Waiting for the"; detail = "other board (same PIN)."; break;
+    case LINK_PIN_IN_USE:  head = "PIN in use"; detail = "Another pair is linked with it. Choose another."; colour = COLOR_WARN; break;
+    case LINK_NOT_FOUND:   head = "No board found"; detail = "Check the PIN on both boards, then OK again."; colour = COLOR_WARN; break;
+    case LINK_LINKED:      head = "Linked with"; detail = linkPartnerLabel(); colour = COLOR_LINKED; break;
+    case LINK_LOST:        head = "Link lost"; detail = "The other board stopped answering."; colour = COLOR_WARN; break;
+    case LINK_RADIO_ERROR: head = "Radio error"; detail = "ESP-NOW could not start."; colour = COLOR_WARN; break;
+  }
+  gfx->setTextColor(colour);
+  gfx->print(head);
+  // Detail, word-wrapped to the panel (the library would wrap to x = 0).
+  uint8_t size = st == LINK_LINKED ? 2 : 1;
+  printWrapped(detail, PANEL_X, 66, (480 - PANEL_X) / (6 * size), size, st == LINK_LINKED ? COLOR_LINKED : COLOR_DIM);
+  if (st == LINK_SEARCHING) {
+    snprintf(line, sizeof(line), "PIN %s - %d s left", linkPin(), linkSecondsLeft());
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_DIM);
+    gfx->setCursor(PANEL_X, 110);
+    gfx->print(line);
+  }
+  snprintf(line, sizeof(line), "This board: %s", linkOwnLabel());
+  gfx->setTextSize(1);
+  gfx->setTextColor(COLOR_DIM);
+  gfx->setCursor(PANEL_X, 236);
+  gfx->print(line);
+
+  gfx->fillRoundRect(BACK_X, BACK_Y, BACK_W, BACK_H, 8, COLOR_BUTTON);
+  centredText("Back", BACK_X + BACK_W / 2, BACK_Y + BACK_H / 2, 2, COLOR_LABEL);
+  bool active = st == LINK_LINKED || st == LINK_CHECKING || st == LINK_SEARCHING;
+  if (active) {
+    gfx->fillRoundRect(UNLINK_X, BACK_Y, BACK_W, BACK_H, 8, COLOR_BUTTON);
+    centredText(st == LINK_LINKED ? "Unlink" : "Cancel", UNLINK_X + BACK_W / 2, BACK_Y + BACK_H / 2, 2, COLOR_LABEL);
+  }
+}
+
+// The PIN screen: keypad on the left (pre-filled with the last PIN), status
+// on the right. Returns to the game list with Back (pairing / the link go on).
+static void linkScreen() {
+  char entry[5];
+  strlcpy(entry, linkState() == LINK_LINKED ? linkPin() : savedPin, sizeof(entry));
+  gfx->fillScreen(COLOR_BG);
+  centredText("Link cable: type the same PIN on both boards", 240, 14, 1, COLOR_TEXT);
+  for (int k = 0; k < 12; k++) {
+    int16_t kx = KEYS_X + (k % 3) * (KEY_W + KEY_GAP), ky = KEYS_Y + (k / 3) * (KEY_H + KEY_GAP);
+    gfx->fillRoundRect(kx, ky, KEY_W, KEY_H, 8, COLOR_BUTTON);
+    centredText(KEY_LABELS[k], kx + KEY_W / 2, ky + KEY_H / 2, 3, COLOR_LABEL);
+  }
+  drawPinEntry(entry);
+  drawLinkStatus();
+  gfx->flush();
+
+  LinkState shownState = linkState();
+  int shownSeconds = linkSecondsLeft();
+  bool down = false;
+  int16_t startX = 0, startY = 0;
+  while (true) {
+    linkPoll();
+    if (getMokaStatus() != 0) setMokaStatus(0);
+    bool redraw = false;
+    if (linkState() != shownState || linkSecondsLeft() != shownSeconds) {
+      shownState = linkState();
+      shownSeconds = linkSecondsLeft();
+      drawLinkStatus();
+      redraw = true;
+    }
+    readTouches();
+    if (touches.count > 0) {
+      if (!down) { down = true; startX = touches.x[0]; startY = touches.y[0]; }
+    }
+    else if (down) {
+      down = false;
+      int key = keyAt(startX, startY);
+      size_t length = strlen(entry);
+      if (key >= 0) {
+        beep();
+        if (key == 9) { if (length) entry[length - 1] = '\0'; }
+        else if (key == 11) {
+          if (length == 4) { savePin(entry); linkStartPairing(entry); }
+        }
+        else if (length < 4) { entry[length] = KEY_LABELS[key][0]; entry[length + 1] = '\0'; }
+        drawPinEntry(entry);
+        redraw = true;
+      }
+      else if (inRect(startX, startY, BACK_X, BACK_Y, BACK_W, BACK_H)) { beep(); return; }
+      else if (inRect(startX, startY, UNLINK_X, BACK_Y, BACK_W, BACK_H)) {
+        LinkState st = linkState();
+        if (st == LINK_LINKED || st == LINK_CHECKING || st == LINK_SEARCHING) { beep(); linkCancel(); }
+      }
+    }
+    if (redraw) gfx->flush();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
 static void drawList(int page) {
   gfx->fillScreen(COLOR_BG);
+  drawLinkButton();
   centredText("Game Boy", 240, 18, 2, COLOR_TEXT);
   centredText("Tap a game. Swipe up to go back to MokaBot.", 240, 40, 1, COLOR_DIM);
   for (int row = 0; row < LIST_ROWS; row++) {
@@ -440,7 +717,10 @@ static int chooseRom() {
   drawList(page);
   bool down = false;
   int16_t startX = 0, startY = 0, lastX = 0, lastY = 0;
+  LinkState shownState = linkState();
   while (true) {
+    linkPoll();
+    if (linkState() != shownState) { shownState = linkState(); drawLinkButton(); gfx->flush(); }
     readTouches();
     if (getMokaStatus() != 0) setMokaStatus(0);
     if (touches.count > 0) {
@@ -452,7 +732,13 @@ static int chooseRom() {
       if (startY - lastY > EXIT_SWIPE) leave();
       // A tap: where it started.
       if (abs(lastX - startX) < 30 && abs(lastY - startY) < 30) {
-        if (startX < 56 && page > 0) { drawList(--page); }
+        if (inRect(startX, startY, LINK_BUTTON_X, LINK_BUTTON_Y, LINK_BUTTON_W, LINK_BUTTON_H)) {
+          beep();
+          linkScreen();
+          shownState = linkState();
+          drawList(page);
+        }
+        else if (startX < 56 && page > 0) { drawList(--page); }
         else if (startX >= 424 && page < pages - 1) { drawList(++page); }
         else if (startX >= 60 && startX < 420 && startY >= LIST_TOP) {
           int row = (startY - LIST_TOP) / LIST_ROW_H;
@@ -557,14 +843,22 @@ static void runGame(int index) {
   }
   gbcoreTakeRamDirty();
 
+  frameWork = (uint8_t *)heap_caps_calloc(FRAME_BYTES, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  frameShown = (uint8_t *)heap_caps_calloc(FRAME_BYTES, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  // Internal RAM short: PSRAM works too, a little slower.
+  if (!frameWork) frameWork = (uint8_t *)ps_calloc(FRAME_BYTES, 1);
+  if (!frameShown) frameShown = (uint8_t *)ps_calloc(FRAME_BYTES, 1);
+  if (!frameWork || !frameShown) {
+    showMessage("Not enough memory", "For the game screen.");
+    waitTapThenLeave();
+  }
   if (!buildOverlay()) {
     showMessage("Not enough memory", "For the on-screen controls.");
     waitTapThenLeave();
   }
-  gfx->fillScreen(COLOR_BG);
   char title[17];
   gbcoreRomName(title);
-  centredText(title, 240, GAME_Y + GAME_H + 8, 1, COLOR_DIM);
+  drawGameChrome(title);
 
   gfx->flush();
   xTaskCreatePinnedToCore(displayTask, "gbdisplay", 4096, NULL, 3, &displayTaskHandle, 0);
@@ -576,6 +870,7 @@ static void runGame(int index) {
   // A finger that went down on the game picture, for the exit swipe.
   bool swipe = false;
   int16_t swipeStartY = 0;
+  bool linkTapDown = false;
 
   // Timing log, every 2 s (serial): emulated and shown frames per second and
   // where the time goes.
@@ -584,12 +879,31 @@ static void runGame(int index) {
 
   while (true) {
     if (getMokaStatus() != 0) setMokaStatus(0);   // nothing heats while playing
+    linkPoll();                                    // keeps the link alive
     uint32_t t0 = micros();
     readTouches();
     statTouchUs += micros() - t0;
     uint8_t buttons = 0;
     for (int k = 0; k < touches.count; k++) buttons |= buttonsAt(touches.x[k], touches.y[k]);
     gbcoreSetButtons(buttons);
+
+    // LINK button: a tap (down and up on it) pauses the game for the PIN
+    // screen; the game resumes where it was.
+    if (touches.count == 1 && inRect(touches.x[0], touches.y[0], GAME_LINK_X, GAME_LINK_Y, GAME_LINK_W, GAME_LINK_H)) {
+      linkTapDown = true;
+    }
+    else if (touches.count == 0 && linkTapDown) {
+      linkTapDown = false;
+      beep();
+      waitDisplayIdle();
+      linkScreen();
+      buildOverlay();               // the PIN on the button may have changed
+      drawGameChrome(title);
+      displayFullRedraw = true;
+      touches.count = 0;
+      nextFrame = micros();
+    }
+    else if (touches.count > 0) linkTapDown = false;
 
     if (touches.count == 1 && inGame(touches.x[0], touches.y[0])) {
       if (!swipe) { swipe = true; swipeStartY = touches.y[0]; }
@@ -652,6 +966,7 @@ static void gameTask(void *param) {
   xSemaphoreTake(lvglMutex, portMAX_DELAY);
   gfx = displayGameBegin();
   setColours();
+  loadSavedPin();
 
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   if (!SD.begin(SD_CS, sdSpi, SD_HZ)) {

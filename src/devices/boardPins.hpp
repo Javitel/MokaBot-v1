@@ -15,6 +15,11 @@
 // Sensors share the board's I2C bus (also used by touch, IO expander, PMU...).
 #define PIN_SENSOR_SDA  8
 #define PIN_SENSOR_SCL  7
+// Touch poll period (touchInput.cpp). The AXS15231B reports a lifted finger
+// only briefly: at 75 ms it was missed between quick taps (3-5 a second),
+// which merged into one held press and fired a long press. At 400 kHz a poll
+// takes ~0.6 ms, about 3 % of the shared bus.
+#define BOARD_TOUCH_POLL_MS  20
 
 #elif defined(BOARD_JC3248W535)
 
@@ -29,14 +34,27 @@
 // (GPIO 4 / 8) is not on a connector.
 #define PIN_SENSOR_SDA  17
 #define PIN_SENSOR_SCL  18
+// Touch poll period (touchInput.cpp), as the Waveshare (same controller; the
+// touch has a bus of its own here).
+#define BOARD_TOUCH_POLL_MS  20
 
 #elif defined(BOARD_WT32_SC01)
 
 #define PIN_HEATER      32
-// Sensors share the touch controller's I2C bus (GPIO 18/19).
-// the display's DC and reset lines and must not be used for I2C.
+// Button beeps: a passive buzzer (driven with PWM at the tone's frequency)
+// between this pin and GND. A small piezo can be wired directly; a magnetic
+// buzzer (20-40 mA) needs an NPN transistor (1 k to its base) and a diode
+// across the buzzer. Not a strapping pin (0, 2, 5, 12, 15) nor input-only
+// (34-39); 25 and 27 work too.
+#define PIN_BUZZER      26
+// Sensors share the touch controller's I2C bus (GPIO 18/19). GPIO 21 / 22
+// are the display's DC and reset lines and must not be used for I2C.
 #define PIN_SENSOR_SDA  18
 #define PIN_SENSOR_SCL  19
+// Touch poll period (touchInput.cpp). The FT6336 reports whether a finger is
+// down at that moment, so the period must be shorter than the lift between
+// quick taps; a read is ~0.8 ms on the bus shared with the sensors.
+#define BOARD_TOUCH_POLL_MS  25
 
 #else
 #error "No BOARD_* build flag: add the board to boardPins.hpp"

@@ -138,9 +138,11 @@ void ui_event_Button1(lv_event_t * e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);
     if(event_code == LV_EVENT_LONG_PRESSED) {
+        ui_note_long_press();
         saveTargetTemp(e);
     }
     else if(event_code == LV_EVENT_SHORT_CLICKED ) {
+        beep();
         short_switch_off();
     }
 }
@@ -156,6 +158,7 @@ void ui_event_Button2(lv_event_t * e)
                    "Start", false, calibrateBoiling);
     }
     else if(event_code == LV_EVENT_SHORT_CLICKED) {
+        beep();
         short_preheat();
     }
 }
@@ -165,7 +168,10 @@ void ui_event_Button3(lv_event_t * e)
     lv_event_code_t event_code = lv_event_get_code(e);
     // Profile page: no long press.
     if(ui_profile_page()) {
-        if(event_code == LV_EVENT_SHORT_CLICKED) short_profile();
+        if(event_code == LV_EVENT_SHORT_CLICKED) {
+            beep();
+            short_profile();
+        }
         return;
     }
     if(event_code == LV_EVENT_LONG_PRESSED) {
@@ -180,6 +186,7 @@ void ui_event_Button3(lv_event_t * e)
         }
     }
     else if(event_code == LV_EVENT_SHORT_CLICKED) {
+        beep();
         if(ui_power_page()){
             short_manual_power();
         }else{
@@ -249,6 +256,7 @@ void ui_event_ButtonIP(lv_event_t * e)
         ui_ask_forget_wifi();
     }
     else if(event_code == LV_EVENT_SHORT_CLICKED) {
+        beep();
         short_wifi_toggle();
     }
 }

@@ -1,0 +1,15 @@
+{
+  "name": "doomgeneric",
+  "version": "0.0.0",
+  "description": "doomgeneric (https://github.com/ozkl/doomgeneric), GPL-2.0: DOOM engine for the MokaBot games build only (see README.md).",
+  "license": "GPL-2.0-only",
+  "build": {
+    "flags": [
+      "-DDOOMGENERIC_RESX=320",
+      "-DDOOMGENERIC_RESY=200",
+      "-w",
+      "-O2",
+      "-DMOKABOT_DOOM"
+    ]
+  }
+}

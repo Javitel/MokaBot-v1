@@ -8,3 +8,6 @@
 *.gb
 *.gbc
 *.sav
+# DOOM WADs (your own copy goes on the SD card): never in the repository.
+*.wad
+*.WAD

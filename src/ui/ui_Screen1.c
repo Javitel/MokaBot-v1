@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "logic/webserver.hpp"
 #include "games/gameboy.hpp"
+#include "games/doom.hpp"
 #include "nvs.h"
 #include "devices/beep.hpp"
 #include "logic/ota.hpp"
@@ -145,9 +146,11 @@ static void units_button_event(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     if(code == LV_EVENT_SHORT_CLICKED) {
+        beep();
         toggle_units();
     }
     else if(code == LV_EVENT_LONG_PRESSED) {
+        beepDouble();
         showDecimals = !showDecimals;
         nvs_write_u32(UI_NVS_DECIMALS_KEY, showDecimals);
     }
@@ -401,7 +404,10 @@ static lv_obj_t * ui_SetupText;
 
 static void setup_box_event(lv_event_t * e)
 {
-    if(lv_event_get_code(e) == LV_EVENT_CLICKED) stopProvisioning();
+    if(lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        beep();
+        stopProvisioning();
+    }
 }
 
 void ui_set_setup_box(const char * reason)
@@ -507,6 +513,7 @@ static void help_show_page(int page)
 static void help_button_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
     int step = (int)(intptr_t)lv_event_get_user_data(e);
     if(step == 0) lv_obj_add_flag(ui_HelpBox, LV_OBJ_FLAG_HIDDEN);
     else help_show_page(helpPage + step);
@@ -561,7 +568,10 @@ static void help_open(void)
 
 static void help_open_event(lv_event_t * e)
 {
-    if(lv_event_get_code(e) == LV_EVENT_CLICKED) help_open();
+    if(lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        beep();
+        help_open();
+    }
 }
 
 // ---- Confirmation box --------------------------------------------------------
@@ -576,6 +586,7 @@ static ui_action_t confirmAction;
 static void confirm_box_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
     bool ok = (bool)(intptr_t)lv_event_get_user_data(e);
     lv_obj_add_flag(ui_ConfirmBox, LV_OBJ_FLAG_HIDDEN);
     if(ok && confirmAction) confirmAction();
@@ -645,6 +656,7 @@ static char progressDismissed[200] = "";
 static void progress_box_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
     if(!ui_progress_box_tapped()) {
         strlcpy(progressDismissed, progressShown, sizeof(progressDismissed));
         lv_obj_add_flag(ui_ProgressBox, LV_OBJ_FLAG_HIDDEN);
@@ -765,6 +777,7 @@ static void switch_page(int direction, lv_scr_load_anim_t anim)
         lv_obj_set_parent(lv_obj_get_child(from, 0), to);
     }
     currentPage = page;
+    beep();
     // Switching pages stops the moka, like pressing OFF, so a PID brew or a
     // manual power run never continues on another page.
     mokaSwitchOff(NULL);
@@ -953,6 +966,8 @@ static void screen_gesture_event(lv_event_t * e)
     else if(dir == LV_DIR_RIGHT) switch_page(-1, LV_SCR_LOAD_ANIM_MOVE_RIGHT);
     // Easter egg (boards with an SD card): swipe down for the Game Boy.
     else if(dir == LV_DIR_BOTTOM) gameboyOpen();
+    // Swipe up: DOOM (games build only).
+    else if(dir == LV_DIR_TOP) doomOpen();
     else return;
     // The swipe must not also count as a click on the button it started on.
     lv_indev_wait_release(lv_indev_get_act());

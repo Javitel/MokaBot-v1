@@ -32,14 +32,9 @@ bool LOAD_DEFAULT_CONFIG_DATA = true;
 
 #include <lvgl.h>
 #include "ui/ui.h" // this is the ui generated with lvgl / squareline editor
-// Display/touch driver, selected with a BOARD_* build flag in platformio.ini.
-#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B)
-#include "devices/waveshare-s3-touch-lcd-3.5b.hpp"
-#elif defined(BOARD_JC3248W535)
-#include "devices/jc3248w535.hpp"
-#else
-#include "devices/wt32-sc01.hpp"
-#endif
+// Display/touch driver: the board's, selected with a BOARD_* build flag in
+// platformio.ini.
+#include "devices/display.hpp"
 #include "devices/beep.hpp"
 
 #if defined(BOARD_WT32_SC01)
@@ -348,7 +343,7 @@ void setup() {
   // overflowed 2048 ("Stack canary watchpoint triggered (pressure)").
   xTaskCreatePinnedToCore(getAmbientData, "ambientData",4096, NULL, 4, &AmbientDataTask, CORE_I2C);
   xTaskCreatePinnedToCore(refreshUI, "UI",4096, NULL, 7, &UITask, CORE_UI);
-  xTaskCreatePinnedToCore(calculateLabels, "labels",4096, NULL, 6, &LabelsTasks, CORE_UI);
+  xTaskCreatePinnedToCore(calculateLabels, "labels",4096, NULL, 8, &LabelsTasks, CORE_UI);
   // No I2C; next to the WiFi stack (core 0) at low priority.
   xTaskCreatePinnedToCore(webserverService, "webserver",4096, NULL, 3, &WebserviceTask, CORE_I2C);
   ui_init();

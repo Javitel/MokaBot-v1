@@ -56,7 +56,7 @@ double preheatOffset = -2;
 #define PREHEAT_OFFSET_MAX 0.0
 
 // Extraction (normal or profile): once the target has been reached
-// (targetReached), a temperature more than this above it for more than half
+// (targetReached: crossed from below since it was set), a temperature more than this above it for more than half
 // of the last overshootSeconds means the boiler is running low on water (the
 // temperature climbs while the PID has cut the heater) and the brew ends.
 // Both saved in Preferences, set from the settings page.
@@ -109,6 +109,78 @@ static int overshootWindowAdd(bool above, int window){
   return count;
 }
 
+// ---- Temperature trend (speed and acceleration) ------------------------------
+// A quadratic least-squares fit over the last TREND_SECONDS one-second means
+// gives the temperature's speed (C/s, now) and acceleration (C/s^2). The
+// overshoot stop uses them to tell a boiler running dry from a temperature
+// that is above the margin but settling by itself:
+//  - lowering the target cuts the heater well below what holds the
+//    temperature, so the boiler cools (about -0.03 to -0.07 C/s);
+//  - coasting past a target after a climb (the heater was driving harder a
+//    moment ago) brakes hard: -0.008 to -0.019 C/s^2 in recorded brews.
+// Running dry, the temperature holds or climbs with the heater below its
+// holding power: in the recorded dry boilers (106 C target) the speed stayed
+// above -0.013 C/s and the acceleration above -0.004 C/s^2.
+#define TREND_SECONDS       20
+#define TREND_MIN_SAMPLES   8       // fewer: no trend, the stop is not held
+#define TREND_FALLING       -0.015  // C/s: below this the temperature is falling
+#define TREND_DECELERATING  -0.006  // C/s^2: below this it is braking to a peak
+#define TREND_MAX_GAP_S     3       // a longer gap between samples starts over
+
+static float trendTemp[TREND_SECONDS];
+static uint32_t trendSec[TREND_SECONDS];
+static int trendCount = 0, trendHead = 0;     // samples, index of the next
+static uint32_t trendCurrentSec = 0;
+static double trendSecSum = 0;
+static int trendSecReadings = 0;
+
+// Adds a reading; one sample (the mean) per second.
+static void trendAdd(double temp){
+  if(isnan(temp)) return;
+  uint32_t second = millis() / 1000;
+  if(trendSecReadings > 0 && second != trendCurrentSec){
+    if(trendCount > 0 && trendCurrentSec - trendSec[(trendHead + TREND_SECONDS - 1) % TREND_SECONDS] > TREND_MAX_GAP_S){
+      trendCount = 0;
+    }
+    trendTemp[trendHead] = trendSecSum / trendSecReadings;
+    trendSec[trendHead] = trendCurrentSec;
+    trendHead = (trendHead + 1) % TREND_SECONDS;
+    if(trendCount < TREND_SECONDS) trendCount++;
+    trendSecSum = 0;
+    trendSecReadings = 0;
+  }
+  trendCurrentSec = second;
+  trendSecSum += temp;
+  trendSecReadings++;
+}
+
+// Fits T = c0 + c1 t + c2 t^2 (t in s, 0 = newest sample): speed c1 and
+// acceleration 2 c2. False with too few or stale samples.
+static bool trendFit(double *rate, double *accel){
+  if(trendCount < TREND_MIN_SAMPLES) return false;
+  uint32_t newest = trendSec[(trendHead + TREND_SECONDS - 1) % TREND_SECONDS];
+  if(millis() / 1000 - newest > TREND_MAX_GAP_S) return false;
+  double s[5] = { 0, 0, 0, 0, 0 }, b[3] = { 0, 0, 0 };
+  for(int k = 0; k < trendCount; k++){
+    int index = (trendHead + TREND_SECONDS - 1 - k) % TREND_SECONDS;
+    double t = -(double)(newest - trendSec[index]);
+    double y = trendTemp[index], power = 1;
+    for(int n = 0; n < 5; n++){
+      s[n] += power;
+      if(n < 3) b[n] += y * power;
+      power *= t;
+    }
+  }
+  // Normal equations [s0 s1 s2; s1 s2 s3; s2 s3 s4] c = b, Cramer's rule.
+  double det = s[0] * (s[2] * s[4] - s[3] * s[3]) - s[1] * (s[1] * s[4] - s[3] * s[2]) + s[2] * (s[1] * s[3] - s[2] * s[2]);
+  if(fabs(det) < 1e-9) return false;
+  double det1 = s[0] * (b[1] * s[4] - s[3] * b[2]) - b[0] * (s[1] * s[4] - s[3] * s[2]) + s[2] * (s[1] * b[2] - b[1] * s[2]);
+  double det2 = s[0] * (s[2] * b[2] - b[1] * s[3]) - s[1] * (s[1] * b[2] - b[1] * s[2]) + b[0] * (s[1] * s[3] - s[2] * s[2]);
+  *rate = det1 / det;
+  *accel = 2 * det2 / det;
+  return true;
+}
+
 static double clampOvershootSeconds(double seconds){
   if(isnan(seconds) || seconds < 0) return 0;
   if(seconds > OVERSHOOT_SECONDS_MAX) return OVERSHOOT_SECONDS_MAX;
@@ -139,7 +211,12 @@ double brewTime = 0;
 double startTime = 0;
 double elapsedTime = 0;
 
-double refVoltage = 0;
+// ADS1115 inputs: the NTC divider's supply (reference) and its midpoint.
+#define ADS_REF_CHANNEL   3
+#define ADS_NTC_CHANNEL   0
+#define ADS_REF_MARGIN_V  0.0047   // outlier margins of averageADSRead()
+#define ADS_NTC_MARGIN_V  0.0188
+double refVoltage = 0;     // reference (V)
 double resistorFixed = 2000;
 //double ntcRefResistor=50000;
 //double ntcBeta=3950;
@@ -147,7 +224,7 @@ double resistorFixed = 2000;
 double shA=0.9032071364/1000;
 double shB=2.086434938/10000;
 double shC=1.597510723/10000000;
-double ntcValue = 0;
+double ntcValue = 0;   // last NTC divider reading (V), for the outlier filter
 
 double current = 0.0;
 int mokaStatus = 0;
@@ -256,8 +333,11 @@ static volatile bool calibrationHeating = false;
 // profileTarget instead of the bloom and boiling targets.
 static volatile bool profileBrew = false;
 static volatile double profileTarget = 0;
-// End-of-brew checks of an extraction (see checkBrewEnd).
+// End-of-brew checks of an extraction (see checkBrewEnd). targetReached: the
+// temperature has crossed the current target from below since it was set;
+// seenBelowTarget: a reading below it since it was set.
 static bool targetReached = false;
+static bool seenBelowTarget = false;
 static double reachedTarget = NAN;               // target targetReached refers to
 static volatile int brewStopReason = BREW_STOP_NONE;   // why the last extraction ended
 
@@ -429,9 +509,15 @@ static void endBrew(int reason, const char *why){
 //  1. gain ratio a/a0 above lowWaterRatio for WATER_HIGH_WINDOWS windows;
 //  2. free heating: rising fast with almost no heater duty;
 //  3. overshoot: once the target is reached, more than overshootMargin above
-//     it for more than half of the last overshootSeconds. A new target (bloom
-//     -> boil, a step of a profile) has to be reached again; after a step
-//     down that means cooling into the band first.
+//     it for more than half of the last overshootSeconds, while the
+//     temperature is not settling by itself (see the trend above: falling,
+//     or braking hard towards a peak, holds the stop; it is checked again
+//     every cycle).
+// "Reached" means crossed from below: after every target change (bloom ->
+// boil, a step of a profile, the target buttons) the temperature has to be
+// below the new target and then rise to it. Lowering the target under the
+// temperature therefore turns rules 2 and 3 off until the boiler has cooled
+// below the new target and come back up to it.
 // Rules 1 and 2 are off when lowWaterRatio is 0.
 static void checkBrewEnd(bool windowDone, double rate, double duty){
   if(windowDone && lowWaterRatio > 0){
@@ -450,23 +536,40 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   }
   if(target != reachedTarget){
     targetReached = false;
+    seenBelowTarget = false;
     reachedTarget = target;
     overshootWindowReset();
   }
   if(!targetReached){
-    if(current >= target && current <= target + overshootMargin) targetReached = true;
+    if(current < target) seenBelowTarget = true;
+    else if(seenBelowTarget) targetReached = true;   // crossed from below
   }
   else{
     bool above = current > target + overshootMargin;
     int window = (int)overshootSeconds;
     int secondsAbove = overshootWindowAdd(above, window);
+    static bool settlingReported = false;
     if(above && (window == 0 || secondsAbove * 2 > window)){
-      char why[96];
-      snprintf(why, sizeof(why), "overshoot (%.1f C > %.1f + %.1f C, %d of the last %d s)", current, target,
-               overshootMargin, secondsAbove, window);
+      double rate = NAN, accel = NAN;
+      bool trend = trendFit(&rate, &accel);
+      if(trend && (rate < TREND_FALLING || accel < TREND_DECELERATING)){
+        // Above the margin but settling (after lowering the target, or
+        // coasting past it): not a boiler running dry. Checked again next
+        // cycle, the window keeps counting.
+        if(!settlingReported){
+          Serial.printf("Overshoot stop held: settling (%.3f C/s, %.4f C/s2)\n", rate, accel);
+          settlingReported = true;
+        }
+        return;
+      }
+      char why[128];
+      snprintf(why, sizeof(why), "overshoot (%.1f C > %.1f + %.1f C, %d of the last %d s, %+.3f C/s, %+.4f C/s2)",
+               current, target, overshootMargin, secondsAbove, window, rate, accel);
       overshootWindowReset();
+      settlingReported = false;
       endBrew(BREW_STOP_OVERSHOOT, why);
     }
+    else settlingReported = false;
   }
 }
 
@@ -485,7 +588,14 @@ int getrelayStatus(int status){
   }
 }
 
-  double averageADSRead(uint16_t id, int samples, double margin, double ref){
+// Mean of `samples` conversions of input `id`, in raw counts (NAN when none
+// could be read). With ref > 0 (V), a sample more than margin (V) away from it
+// is read again once. Volts are turned into counts at the current gain
+// (toVoltage(1): volts per count), so the filter is the same at any range.
+  double averageADSRead(uint16_t id, int samples, double marginVolts, double refVolts){
+    double voltsPerCount = ads.toVoltage(1);
+    double margin = voltsPerCount > 0 ? marginVolts / voltsPerCount : 0;
+    double ref = voltsPerCount > 0 ? refVolts / voltsPerCount : 0;
     // Signed: readings near 0 V can be slightly negative, which wrapped the
     // old unsigned sum (e.g. "result average: 429496728").
     int32_t average = 0;
@@ -533,7 +643,7 @@ const TickType_t xFrequency = pdMS_TO_TICKS(150);
 BaseType_t xWasDelayed;
   while(true){
       try{
-      int16_t raw = ads.readADC(3);
+      int16_t raw = ads.readADC(ADS_REF_CHANNEL);
       if(ads.getError() == ADS1X15_OK){
         refVoltage = ads.toVoltage(1)*raw;
       }
@@ -614,16 +724,58 @@ void saveResistorValues(double newR, double newA, double newB, double newC){
   MokaPreferences.putDouble("shC", newC);
 }
 
+// ADS1115 input range, chosen once at boot from the NTC divider's supply,
+// which is wired to input A3 (the "reference"): it starts at +-6.144 V
+// (gain 0), enough for a 5 V supply. The reference is read ADS_GAIN_SAMPLES
+// times in continuous mode; when at least ADS_GAIN_MIN_IN_RANGE of them are
+// valid and under ADS_GAIN_SWITCH_V (a 3.3 V supply), the range moves to
+// +-4.096 V (gain 1), whose steps are 1.5x finer (0.125 mV instead of
+// 0.1875 mV), so the temperature resolves better. Everything converts with
+// toVoltage() at the current gain.
+#define ADS_GAIN_SWITCH_V     4.0
+#define ADS_GAIN_SAMPLES      20
+#define ADS_GAIN_MIN_IN_RANGE 10
+#define ADS_GAIN_SAMPLE_MS    5   // > one conversion at 860 SPS (1.2 ms)
+
+static void selectAdsGain(){
+  ads.setGain(0);
+  ads.setMode(0);                       // continuous
+  ads.requestADC(ADS_REF_CHANNEL);
+  vTaskDelay(pdMS_TO_TICKS(10));        // first conversion
+  int valid = 0, inRange = 0;
+  double sum = 0;
+  for(int k = 0; k < ADS_GAIN_SAMPLES; k++){
+    int16_t raw = ads.getValue();
+    if(ads.getError() == ADS1X15_OK){
+      double volts = ads.toVoltage(raw);
+      sum += volts;
+      valid++;
+      if(volts < ADS_GAIN_SWITCH_V) inRange++;
+    }
+    vTaskDelay(pdMS_TO_TICKS(ADS_GAIN_SAMPLE_MS));
+  }
+  ads.setMode(1);                       // back to single shot, as before
+  double mean = valid > 0 ? sum / valid : NAN;
+  if(inRange >= ADS_GAIN_MIN_IN_RANGE){
+    ads.setGain(1);
+    Serial.printf("ADS1115: reference %.3f V (%d of %d reads under %.1f V), range +-4.096 V\n",
+                  mean, inRange, ADS_GAIN_SAMPLES, ADS_GAIN_SWITCH_V);
+  }
+  else{
+    Serial.printf("ADS1115: reference %.3f V (%d of %d reads under %.1f V, %d valid), range stays +-6.144 V\n",
+                  mean, inRange, ADS_GAIN_SAMPLES, ADS_GAIN_SWITCH_V, valid);
+  }
+}
+
 void init() {
 //Wire.setTimeOut(100);
 myPID.setBangBang(12,1);
 pinMode(pinHeater, OUTPUT);
 digitalWrite(pinHeater,getrelayStatus(LOW));
-//ads.setGain(GAIN_TWOTHIRDS);
-//ads.setDataRate(RATE_ADS1115_860SPS);
-ads.setGain(0); 
-ads.setDataRate(7); 
+ads.setGain(0);
+ads.setDataRate(7);
 ads.begin();
+selectAdsGain();
 prefsLock(); MokaPreferences.begin("my-app", false);
 recoverPid();
 recoverResistors();
@@ -936,6 +1088,7 @@ BaseType_t xWasDelayed;
     pidUpdate();
     if(getMokaStatus() == 4) pidTuneStep();
     if(getMokaStatus() == 1 || getMokaStatus() == 2){
+      trendAdd(current);
       double rate = 0, duty = 0;
       bool windowDone = waterEstimateStep(&rate, &duty);
       if(getMokaStatus() == 2) checkBrewEnd(windowDone, rate, duty);
@@ -1257,7 +1410,9 @@ static void manualPowerUpdate(){
    // Serial log, once a second while the PID runs, to tune the gains from
    // recorded runs: time (ms), status, temperature, target, output (fraction
    // of the window), the P and I shares of the output (ms of the window), room
-   // temperature, the P, I, D settings, and 1 while the integral is paused.
+   // temperature, the P, I, D settings, 1 while the integral is paused, and
+   // the temperature's speed (C/s) and acceleration (C/s^2) (see trendFit;
+   // nan until it has samples).
    // For the debug page (getPidState): shares of the output, % of the window.
    pidLastP = 100.0 * p * (target - temperature) / timeWindow;
    pidLastI = 100.0 * scheduledKi * myPID.getIntegral() / timeWindow;
@@ -1265,10 +1420,12 @@ static void manualPowerUpdate(){
    static uint8_t logDivider = 0;
    if(++logDivider >= 4){
      logDivider = 0;
-     Serial.printf("PIDLOG,%lu,%d,%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%.3f,%.6f,%.3f,%d\n",
+     double rate = NAN, accel = NAN;
+     trendFit(&rate, &accel);
+     Serial.printf("PIDLOG,%lu,%d,%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%.3f,%.6f,%.3f,%d,%.3f,%.4f\n",
                    (unsigned long)now, mokaStatus, temperature, target, pidValue / timeWindow,
                    p * (target - temperature), scheduledKi * myPID.getIntegral(),
-                   (double)getAmbientTemp(), p, i, d, integralPaused ? 1 : 0);
+                   (double)getAmbientTemp(), p, i, d, integralPaused ? 1 : 0, rate, accel);
    }
    // Heater on-time in this window: the PID's output, reduced while
    // extracting by the extraction power setting (heaterScale()).
@@ -1302,12 +1459,12 @@ static int failedNtcReads = 0;
 static int readNtc(double *tempOut, double *ntcReadOut){
   // Read both channels first; if either failed (NAN), no temperature is
   // computed from bad data.
-  double refRead = averageADSRead(3,5, 25, refVoltage);//ads.readADC_Differential_1_3();//
-  double ntcRead = averageADSRead(0,8, 100, ntcValue);//ads.readADC_Differential_0_3();//
+  // Outlier margins in volts (25 and 100 counts of the +-6.144 V range).
+  double refRead = averageADSRead(ADS_REF_CHANNEL, 5, ADS_REF_MARGIN_V, refVoltage);
+  double ntcRead = averageADSRead(ADS_NTC_CHANNEL, 8, ADS_NTC_MARGIN_V, ntcValue);
   if(isnan(refRead) || isnan(ntcRead)) return NTC_READ_FAILED;
-  refVoltage = refRead;
-  //refVoltage= refVoltage * 0.1875/1000;  f
-  refVoltage = ads.toVoltage(1)*refVoltage;
+  // Counts to volts at the current gain (see selectAdsGain()).
+  refVoltage = ads.toVoltage(1)*refRead;
 
 double resistance;
  double kelvin;
@@ -1356,7 +1513,7 @@ void updateTempNTC(){
     rawTemp = confirmTemp;
     ntcRead = confirmRead;
   }
-  ntcValue = ntcRead;
+  ntcValue = ads.toVoltage(1)*ntcRead;
   // Low-pass filter against the previous valid reading (current): changes
   // under 2 C are blended 75/25 to reduce noise, larger (confirmed) jumps pass
   // straight through. Without a valid previous reading (start-up, after a
@@ -1392,6 +1549,7 @@ void setMokaStatus(int status){
   profileBrew = false;
   calibrationHeating = false;
   targetReached = false;
+  seenBelowTarget = false;
   reachedTarget = NAN;
   brewStopReason = BREW_STOP_NONE;
   // Leaving the PID calibration any other way cancels it (OFF, another mode,

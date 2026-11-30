@@ -9,8 +9,12 @@
 #define ENABLE_LCD   1
 #include "peanut_gb.h"
 #include "gameboyCore.h"
+#include <stdlib.h>
 
-static struct gb_s gb;
+// Allocated when a game starts (gbcoreInit), not kept in internal RAM while
+// MokaBot runs normally.
+static struct gb_s *gbp = NULL;
+#define gb (*gbp)
 static const uint8_t *rom = NULL;
 static size_t romSize = 0;
 static uint8_t *cartRam = NULL;
@@ -48,6 +52,8 @@ static void drawLine(struct gb_s *g, const uint8_t *pixels, const uint_fast8_t l
 }
 
 int gbcoreInit(const uint8_t *romData, size_t size) {
+  if (!gbp) gbp = (struct gb_s *)calloc(1, sizeof(struct gb_s));
+  if (!gbp) return 1;
   rom = romData;
   romSize = size;
   failed = false;
