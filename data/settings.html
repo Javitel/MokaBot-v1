@@ -67,8 +67,16 @@
 
     <fieldset data-tab="heating">
       <legend>Thermistor</legend>
+      <label for="NtcPreset">NTC type:</label>
+      <select id="NtcPreset">
+        <option value="50k">50K (default)</option>
+        <option value="100k">100K B3950</option>
+        <option value="1k">1K B3950</option>
+        <option value="custom">Custom</option>
+      </select><br>
+      <small>Fills in the Steinhart-Hart coefficients below for that sensor; Save to apply. "Custom" when they were changed by hand. Pick the passive resistor near the sensor's resistance at brewing temperature (about 100 &deg;C): around 2000 &Omega; for 50K and 100K, around 100 &Omega; for 1K.</small><br>
       <label for="RVal">Passive resistor value:</label>
-      <input type="number" id="RVal" name="RVal" placeholder="10000" step="1" min="0" max="200000"><br>
+      <input type="number" id="RVal" name="RVal" placeholder="2000" step="1" min="0" max="200000"><br>
       <label for="SHA">Steinhart-Hart A:</label>
       <input type="number" id="SHA" name="SHA" placeholder="9.032071364e-4" step="any"><br>
       <label for="SHB">Steinhart-Hart B:</label>
@@ -237,6 +245,7 @@
             if (el) el.value = values[id] === null ? "" : values[id];
           });
           syncCheckboxesFromValues();
+          showNtcPreset();
           // The margin arrives in Celsius.
           overshootFahrenheit = false;
           showOvershootUnit(values.Fahrenheit === 1);
@@ -247,6 +256,38 @@
         })
         .catch(console.error);
     }
+
+    // ---- NTC presets: Steinhart-Hart A, B, C of the sensors on offer. 50K is
+    // the firmware's default (about 48 kOhm at 25 C, B about 3940); 1K and
+    // 100K from the B-value equation, B 3950 at 25 C (C = 0).
+    var NTC_PRESETS = {
+      "50k": [9.032071364e-4, 2.086434938e-4, 1.597510723e-7],
+      "100k": [4.3935176e-4, 2.53164557e-4, 0],
+      "1k": [1.60521763e-3, 2.53164557e-4, 0]
+    };
+    var ntcSelect = document.getElementById("NtcPreset");
+    var ntcFields = ["SHA", "SHB", "SHC"].map(function (id) { return document.getElementById(id); });
+
+    function sameCoefficient(a, b) {
+      return Math.abs(a - b) <= 1e-12 + 1e-6 * Math.abs(b);
+    }
+
+    // Selects the preset the fields hold, or "Custom". Empty fields mean the
+    // firmware defaults (50K).
+    function showNtcPreset() {
+      if (ntcFields.every(function (f) { return f.value === ""; })) { ntcSelect.value = "50k"; return; }
+      var values = ntcFields.map(function (f) { return parseFloat(f.value); });
+      ntcSelect.value = Object.keys(NTC_PRESETS).filter(function (key) {
+        return NTC_PRESETS[key].every(function (v, k) { return sameCoefficient(values[k], v); });
+      })[0] || "custom";
+    }
+
+    ntcSelect.addEventListener("change", function () {
+      var preset = NTC_PRESETS[ntcSelect.value];
+      if (!preset) return;
+      ntcFields.forEach(function (f, k) { f.value = preset[k]; });
+    });
+    ntcFields.forEach(function (f) { f.addEventListener("input", showNtcPreset); });
 
     // ---- Overshoot margin: stored in Celsius, shown in the screen's unit. It
     // is a temperature difference: x 9/5 for Fahrenheit, without the +32.

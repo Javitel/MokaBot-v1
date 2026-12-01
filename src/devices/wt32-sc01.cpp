@@ -11,6 +11,7 @@
 #include <Wire.h>
 #include "display.hpp"
 #include "touchInput.hpp"
+#include "ft6336Touch.hpp"
 #include "beep.hpp"
 #include "boardPins.hpp"
 #include "i2cRecover.hpp"
@@ -41,8 +42,6 @@
 // Wire like the sensors: a single I2C driver for the whole bus. (LovyanGFX's
 // own touch driver programmed the same I2C hardware separately, so its
 // transfers and Wire's collided.)
-#define TOUCH_ADDR      0x38
-#define TOUCH_REG_DATA  0x02   // TD_STATUS, then P1 XH, XL, YH, YL
 
 class LGFX : public lgfx::LGFX_Device
 {
@@ -156,28 +155,10 @@ static void lvglFlush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *co
   lv_disp_flush_ready(disp);
 }
 
-// The FT6336 reports whether a finger is down at that moment (not latched),
-// so a lift shorter than the poll period between quick taps goes unseen and
-// the taps merge into one long press. A read is ~0.8 ms on the bus shared
-// with the sensors.
+// Touch: FT6336 (shared reader, ft6336Touch.cpp), mapped as LovyanGFX's
+// setRotation(3) turns the panel.
 int boardTouchRead(int16_t *xs, int16_t *ys, int max) {
-  uint8_t data[5];
-  Wire.beginTransmission(TOUCH_ADDR);
-  Wire.write(TOUCH_REG_DATA);
-  if (Wire.endTransmission() != 0) return -1;
-  if (Wire.requestFrom((uint8_t)TOUCH_ADDR, (uint8_t)sizeof(data)) != sizeof(data)) return -1;
-  Wire.readBytes(data, sizeof(data));
-  uint8_t points = data[0] & 0x0F;
-  if (points == 0) return 0;
-  if (points > 2 || max < 1) return -1;
-  uint16_t rawX = ((data[1] & 0x0F) << 8) | data[2];
-  uint16_t rawY = ((data[3] & 0x0F) << 8) | data[4];
-  if (rawX >= TFT_WIDTH || rawY >= TFT_HEIGHT) return -1;
-  // Same conversion LovyanGFX applied for setRotation(3): swap the axes,
-  // then mirror the new x.
-  xs[0] = (TFT_HEIGHT - 1) - rawY;
-  ys[0] = rawX;
-  return 1;
+  return ft6336TouchRead(Wire, TFT_WIDTH, TFT_HEIGHT, 3, xs, ys, max);
 }
 
 void displayInit() {

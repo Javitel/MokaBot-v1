@@ -7,7 +7,9 @@
 // the BOARD_* build flag in platformio.ini. Display/touch pins live in the
 // board's driver file in this folder.
 
-#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B)
+#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B) || defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35)
+
+// Waveshare ESP32-S3-Touch-LCD-3.5B and 3.5 (same I2C bus and free GPIOs).
 
 // GPIO17 is the camera VSYNC line, free when no camera is attached. The board
 // uses GPIO 1-16, 19-21, 38-48 for LCD, I2C, SD, audio, USB and camera.
@@ -15,10 +17,11 @@
 // Sensors share the board's I2C bus (also used by touch, IO expander, PMU...).
 #define PIN_SENSOR_SDA  8
 #define PIN_SENSOR_SCL  7
-// Touch poll period (touchInput.cpp). The AXS15231B reports a lifted finger
-// only briefly: at 75 ms it was missed between quick taps (3-5 a second),
-// which merged into one held press and fired a long press. At 400 kHz a poll
-// takes ~0.6 ms, about 3 % of the shared bus.
+// Touch poll period (touchInput.cpp). The 3.5B's AXS15231B reports a lifted
+// finger only briefly: at 75 ms it was missed between quick taps (3-5 a
+// second), which merged into one held press and fired a long press. At
+// 400 kHz a poll takes ~0.6 ms, about 3 % of the shared bus. The 3.5's
+// FT6336 reports the current state, which 20 ms also catches.
 #define BOARD_TOUCH_POLL_MS  20
 
 #elif defined(BOARD_JC3248W535)

@@ -7,13 +7,13 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Arduino_GFX_Library.h>
-#include "es8311.h"
 #include "display.hpp"
 #include "canvasDisplay.hpp"
 #include "touchInput.hpp"
 #include "axs15231bTouch.hpp"
 #include "beep.hpp"
 #include "i2sBeep.hpp"
+#include "es8311Codec.hpp"
 #include "boardPins.hpp"
 #include "i2cRecover.hpp"
 
@@ -47,8 +47,6 @@
 #define I2S_LRCK_PIN  15
 #define I2S_DOUT_PIN  16
 #define I2S_DIN_PIN   14
-#define BEEP_SAMPLE_RATE    16000   // as i2sBeep.cpp
-#define BEEP_MCLK_MULTIPLE  256
 #define BEEP_VOLUME         60      // codec volume, 0-100
 #define BEEP_AMPLITUDE      8000
 
@@ -57,24 +55,34 @@ static Arduino_DataBus *bus = new Arduino_ESP32QSPI(
 static Arduino_GFX *panel = new Arduino_AXS15231B(bus, -1 /* RST via expander */, 0, false, LCD_WIDTH, LCD_HEIGHT);
 static Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel, 0, 0, DISPLAY_ROTATION);
 
-static void tca9554Write(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(TCA9554_ADDR);
-  Wire.write(reg);
-  Wire.write(value);
-  Wire.endTransmission();
+// Writes a TCA9554 register, retrying a failed transfer. False if it never
+// went through (the panel then stays in reset: black screen, no touch).
+static bool tca9554Write(uint8_t reg, uint8_t value) {
+  uint8_t error = 0;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    Wire.beginTransmission(TCA9554_ADDR);
+    Wire.write(reg);
+    Wire.write(value);
+    error = Wire.endTransmission();
+    if (error == 0) return true;
+    delay(2);
+  }
+  Serial.printf("TCA9554: write of register %u failed (I2C error %u)\n", reg, error);
+  return false;
 }
 
 // Pulses EXIO1 of the TCA9554 to reset the LCD and touch controller.
 // Only EXIO1 is made an output; the other expander pins stay inputs.
 static void resetPanel() {
   const uint8_t rstMask = 1 << EXIO_LCD_RST;
-  tca9554Write(TCA9554_REG_OUTPUT, 0xFF);
-  tca9554Write(TCA9554_REG_CONFIG, (uint8_t)~rstMask);
+  bool ok = tca9554Write(TCA9554_REG_OUTPUT, 0xFF);
+  ok &= tca9554Write(TCA9554_REG_CONFIG, (uint8_t)~rstMask);
   delay(10);
-  tca9554Write(TCA9554_REG_OUTPUT, (uint8_t)~rstMask);
+  ok &= tca9554Write(TCA9554_REG_OUTPUT, (uint8_t)~rstMask);
   delay(10);
-  tca9554Write(TCA9554_REG_OUTPUT, 0xFF);
+  ok &= tca9554Write(TCA9554_REG_OUTPUT, 0xFF);
   delay(200);
+  Serial.printf("Display: panel reset through the TCA9554 %s\n", ok ? "done" : "FAILED");
 }
 
 int boardTouchRead(int16_t *xs, int16_t *ys, int max) {
@@ -100,24 +108,7 @@ void displayInit() {
 }
 
 bool boardBeepBegin() {
-  es8311_handle_t codec = es8311_create(I2C_NUM_0, ES8311_ADDRRES_0);
-  if (!codec) {
-    Serial.println("ES8311 not found, beep disabled");
-    return false;
-  }
-  const es8311_clock_config_t clk = {
-    false,                                    // mclk_inverted
-    false,                                    // sclk_inverted
-    true,                                     // mclk_from_mclk_pin
-    BEEP_SAMPLE_RATE * BEEP_MCLK_MULTIPLE,    // mclk_frequency
-    BEEP_SAMPLE_RATE                          // sample_frequency
-  };
-  if (es8311_init(codec, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK ||
-      es8311_voice_volume_set(codec, BEEP_VOLUME, NULL) != ESP_OK) {
-    Serial.println("ES8311 init failed, beep disabled");
-    return false;
-  }
-  es8311_microphone_config(codec, false);
+  if (!es8311CodecBegin(I2S_BEEP_SAMPLE_RATE, BEEP_VOLUME)) return false;
   return i2sBeepBegin(I2S_BCK_PIN, I2S_LRCK_PIN, I2S_DOUT_PIN, I2S_DIN_PIN, I2S_MCK_PIN, BEEP_AMPLITUDE);
 }
 void boardBeepTone() { i2sBeepTone(); }

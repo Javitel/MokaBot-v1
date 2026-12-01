@@ -322,7 +322,7 @@ void setup() {
   uint32_t bootStart = millis();
 
   initSensor();
-  init();
+  mokaInit();
 
   // Keep the logo up for at least a second, then switch to the main screen.
   while(millis() - bootStart < 1500){

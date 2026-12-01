@@ -218,8 +218,6 @@ double elapsedTime = 0;
 #define ADS_NTC_MARGIN_V  0.0188
 double refVoltage = 0;     // reference (V)
 double resistorFixed = 2000;
-//double ntcRefResistor=50000;
-//double ntcBeta=3950;
 // Steinhart-Hart coefficients of the NTC.
 double shA=0.9032071364/1000;
 double shB=2.086434938/10000;
@@ -767,7 +765,7 @@ static void selectAdsGain(){
   }
 }
 
-void init() {
+void mokaInit() {
 //Wire.setTimeOut(100);
 myPID.setBangBang(12,1);
 pinMode(pinHeater, OUTPUT);

@@ -1,11 +1,11 @@
-#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B) || defined(BOARD_JC3248W535)
+#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B) || defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35) || defined(BOARD_JC3248W535)
 
 #include "i2sBeep.hpp"
 #include "beep.hpp"
 #include <Arduino.h>
 #include "ESP_I2S.h"
 
-#define SAMPLE_RATE    16000
+#define SAMPLE_RATE    I2S_BEEP_SAMPLE_RATE
 #define FADE_SAMPLES   80   // 5 ms fade in/out, avoids clicks
 #define TONE_SAMPLES   (SAMPLE_RATE * BEEP_MS / 1000)
 #define SILENCE_SAMPLES 160 // 10 ms of silence, written repeatedly

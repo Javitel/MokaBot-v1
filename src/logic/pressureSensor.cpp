@@ -84,7 +84,7 @@ void initSensor(){
   setTargetBoilingTemp(preferences.getFloat("boilingTemp", getTargetBoilingTemp()));
   setTargetHeatingTemp(preferences.getFloat("heatingTemp", getTargetHeatingTemp()));
   preferences.end(); prefsUnlock();
-  // Shared with the ADS1115 (started later in init()). On boards whose
+  // Shared with the ADS1115 (started later in mokaInit()). On boards whose
   // display driver already started Wire on these pins, this is a no-op.
   Wire.begin(PIN_SENSOR_SDA, PIN_SENSOR_SCL);
   Wire.setTimeOut(I2C_TIMEOUT_MS);

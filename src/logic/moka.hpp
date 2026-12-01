@@ -3,7 +3,11 @@ extern "C" {
 #endif
 
 
-void init(void);
+// Heater pin, ADS1115 and saved settings; once from setup(), after the
+// sensor bus is up. Not named init(): with C linkage that replaced the
+// Arduino core's own init() hook, which runs it before setup(), before any
+// bus or the serial port exists.
+void mokaInit(void);
 void pidUpdate(void);
 void updateSensors(void *param);
 // Task: reads the ambient pressure and temperature (BMP280) periodically.
