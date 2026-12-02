@@ -134,6 +134,31 @@ String formatTemp(float celsius, const char *prefix){
 #define BLE_FLASH_MS        1500
 #define BLE_FLASH_PERIOD_MS 250
 
+// Text for the screen, whose fonts have ASCII and the degree sign only:
+// accented Latin letters (UTF-8 U+00C0-U+00FF) lose their accent, other
+// non-ASCII characters become '?'.
+static void screenText(const char *in, char *out, size_t size){
+  // U+00C0 .. U+00FF; '?' where there is no plain letter.
+  static const char latin1[] =
+    "AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYTs" "aaaaaaaceeeeiiii" "dnooooo/ouuuuyty";
+  size_t n = 0;
+  for(const unsigned char *c = (const unsigned char *)in; *c && n + 1 < size; ){
+    if(*c < 0x80){ out[n++] = *c++; continue; }
+    if(c[0] == 0xC3 && c[1] >= 0x80 && c[1] <= 0xBF){ out[n++] = latin1[c[1] - 0x80]; c += 2; continue; }
+    if(c[0] == 0xC2 && c[1] == 0xB0){
+      if(n + 2 >= size) break;
+      out[n++] = (char)c[0];
+      out[n++] = (char)c[1];
+      c += 2;
+      continue;
+    }
+    out[n++] = '?';
+    c++;
+    while((*c & 0xC0) == 0x80) c++;   // rest of the character
+  }
+  out[n] = '\0';
+}
+
 void calculateLabels(void *param){
   initCycle = true;
   bool lastBleConnected = false;
@@ -143,6 +168,7 @@ void calculateLabels(void *param){
   String lastSetupReason;
   String lastProgressText;
   String lastIp, lastTempText, lastPressureText, lastTargetText, lastExtraText, lastBloomText, lastBrewText, lastExtractText, lastProfileStatusText;
+  int lastStatus = -1;
   while(true){
     vTaskDelay( pdMS_TO_TICKS( 50 ));
     currentPressure = getCurrentPressure();
@@ -219,8 +245,16 @@ void calculateLabels(void *param){
           snprintf(info, sizeof(info), "%02d:%02d / %02d:%02d", elapsed / 60, elapsed % 60, seconds / 60, seconds % 60);
         }
         else{
-          snprintf(info, sizeof(info), "%02d:%02d %s", seconds / 60, seconds % 60,
-                   brewSlotMode(profile) == 3 ? "manual power" : "extraction");
+          // The name given to the brew, with its duration when it fits on
+          // the line; unnamed: duration and mode.
+          char name[BREW_NAME_SIZE];
+          screenText(brewSlotName(profile), name, sizeof(name));
+          if(name[0] == '\0'){
+            snprintf(info, sizeof(info), "%02d:%02d %s", seconds / 60, seconds % 60,
+                     brewSlotMode(profile) == 3 ? "manual power" : "extraction");
+          }
+          else if(strlen(name) <= 14) snprintf(info, sizeof(info), "%s  %02d:%02d", name, seconds / 60, seconds % 60);
+          else snprintf(info, sizeof(info), "%s", name);
         }
         extraText = info;
         // Under the target letter, where PREHEAT is on the extract page:
@@ -294,6 +328,19 @@ void calculateLabels(void *param){
       ui_set_setup_box(setupReason.c_str());
       lastSetupReason = setupReason;
     }
+    // Profile page: the selected profile's curve and its replay.
+    ui_update_profile_graph(ui_profile_page() ? ui_get_selected_profile() : -1, brewProfileElapsed(), currentTemp);
+    // An extraction just ended (not a replayed profile, long enough to be a
+    // brew): offer to save it as a profile.
+    if(lastStatus == 2 && status == 0){
+      int mode, seconds;
+      float peak;
+      bool fromProfile;
+      if(brewHistoryLastBrew(&mode, &seconds, &peak, &fromProfile) && mode == 2 && !fromProfile && seconds >= 30){
+        ui_offer_brew_save();
+      }
+    }
+    lastStatus = status;
     uint32_t blePin = blePairingPin();
     if(blePin != lastBlePin){
       ui_set_ble_pin(blePin);
@@ -314,6 +361,8 @@ void setup() {
 #endif
   displayInit();
   beepInit();
+  // Saved backlight, volume and beep tone (settings panel).
+  ui_load_device_settings();
 
   // Boot logo. LVGL only draws inside lv_timer_handler()/lv_refr_now(), so it
   // is rendered explicitly here, before the UI task exists.

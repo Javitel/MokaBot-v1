@@ -55,6 +55,8 @@
   </div>
   <!-- Saves the finished brew on the device (only while the moka is OFF). -->
   <div class="slots">
+    <label for="brewName">Name (optional):</label>
+    <input type="text" id="brewName" maxlength="23" placeholder="e.g. Ristretto 106 C"><br>
     Save finished brew:
     <button type="button" class="slot-save" data-slot="A" disabled>Save to A</button>
     <button type="button" class="slot-save" data-slot="B" disabled>Save to B</button>
@@ -259,7 +261,8 @@
     function describeSlot(name) {
       var slot = slots[name];
       if (!slot) return name + ": empty";
-      return name + ": " + formatTime(slot.seconds) + " " + (MODE_NAMES[slot.mode] || "brew");
+      return name + ": " + (slot.name ? slot.name + " " : "") + formatTime(slot.seconds) + " " +
+             (MODE_NAMES[slot.mode] || "brew");
     }
 
     function loadSlots() {
@@ -279,7 +282,8 @@
         var status = document.getElementById("slotStatus");
         if (slots[name] && !confirm("Slot " + name + " already holds a brew (" + describeSlot(name) + "). Overwrite it?")) return;
         status.textContent = "Saving...";
-        fetch("/brewSave?slot=" + name, { method: "POST" })
+        var brewName = document.getElementById("brewName").value.trim();
+        fetch("/brewSave?slot=" + name + (brewName ? "&name=" + encodeURIComponent(brewName) : ""), { method: "POST" })
           .then(function (r) {
             return r.text().then(function (text) { status.textContent = text; });
           })

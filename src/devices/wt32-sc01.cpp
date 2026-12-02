@@ -161,6 +161,17 @@ int boardTouchRead(int16_t *xs, int16_t *ys, int max) {
   return ft6336TouchRead(Wire, TFT_WIDTH, TFT_HEIGHT, 3, xs, ys, max);
 }
 
+// Backlight through LovyanGFX (PWM, 0-255). Default 22 % (the earlier fixed 55).
+#define BACKLIGHT_DEFAULT_PERCENT 22
+
+void displaySetBacklight(uint8_t percent) {
+  if (percent < BACKLIGHT_MIN_PERCENT) percent = BACKLIGHT_MIN_PERCENT;
+  if (percent > 100) percent = 100;
+  tft.setBrightness((percent * 255 + 50) / 100);
+}
+
+uint8_t displayDefaultBacklight(void) { return BACKLIGHT_DEFAULT_PERCENT; }
+
 void displayInit() {
   // Shared I2C bus (touch + sensors), started before anything uses it;
   // initSensor()'s Wire.begin() then finds it running.
@@ -170,7 +181,7 @@ void displayInit() {
 
   tft.begin();
   tft.setRotation(3);
-  tft.setBrightness(55);   // backlight 0-255
+  displaySetBacklight(BACKLIGHT_DEFAULT_PERCENT);
 
   lv_init();
 #if LV_USE_LOG != 0
@@ -193,7 +204,7 @@ void displayInit() {
 // The buzzer gets its own LEDC channel and timer (the backlight takes one
 // through the same Arduino LEDC manager).
 #define BEEP_RESOLUTION     8
-#define BEEP_DUTY           128   // 50 %: the loudest square wave
+#define BEEP_DUTY_MAX       128   // 50 %: the loudest square wave (100 % volume)
 // Channel 4 runs on LEDC timer 2, away from the low channels the backlight's
 // automatic assignment takes.
 #define BEEP_CHANNEL        4
@@ -207,8 +218,19 @@ bool boardBeepBegin() {
   return true;
 }
 
+// Volume through the duty cycle: a shorter pulse carries less of the tone
+// (the buzzer is louder the closer to 50 %). It grows with the square of the
+// volume, as the speaker boards' amplitude.
+static uint32_t beepDuty = BEEP_DUTY_MAX;
+
+void boardBeepConfigure(uint16_t freqHz, uint8_t volumePercent) {
+  ledcChangeFrequency(PIN_BUZZER, freqHz, BEEP_RESOLUTION);
+  uint32_t duty = (uint32_t)BEEP_DUTY_MAX * volumePercent * volumePercent / 10000;
+  beepDuty = duty < 1 ? 1 : duty;
+}
+
 void boardBeepTone() {
-  ledcWrite(PIN_BUZZER, BEEP_DUTY);
+  ledcWrite(PIN_BUZZER, beepDuty);
   vTaskDelay(pdMS_TO_TICKS(BEEP_MS));
   ledcWrite(PIN_BUZZER, 0);
 }

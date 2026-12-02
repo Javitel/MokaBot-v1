@@ -33,4 +33,10 @@
     <string name="help_wifi">Is the phone on the same WiFi as the MokaBot, and does its network button show a WiFi address?</string>
     <string name="disconnected">MokaBot disconnected</string>
     <string name="saved">Saved</string>
+    <!-- Brew files (.mokabot) -->
+    <string name="brew_file_title">Brew file</string>
+    <string name="brew_file_save">Save to a file</string>
+    <string name="brew_file_share">Share…</string>
+    <string name="import_not_brew">Not a MokaBot brew file</string>
+    <string name="import_connect_first">Connect to your MokaBot to import the brew.</string>
 </resources>

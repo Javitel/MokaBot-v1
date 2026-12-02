@@ -11,7 +11,7 @@ const char *const API_GET_PATHS[] = {
   "/settingsInfo", "/set", "/pidTune", nullptr
 };
 const char *const API_POST_PATHS[] = {
-  "/brewSave", "/brewDelete", "/brewImport", "/pidTune", "/pidDefaults", nullptr
+  "/brewSave", "/brewRename", "/brewAdjust", "/brewDelete", "/brewImport", "/pidTune", "/pidDefaults", nullptr
 };
 
 // ---- Query string arguments ----
@@ -155,6 +155,16 @@ static String retrieveSettings() {
   appendJson(json, "PidTuneOffset", getPidTuneOffset(), 1);
   appendJson(json, "Fahrenheit", ui_use_fahrenheit() ? 1 : 0, 0);
   appendJson(json, "Decimals", ui_show_decimals() ? 1 : 0, 0);
+  // Screen settings panel: backlight, sound, modes (bit 0 extract, 1 manual
+  // power, 2 profile).
+  appendJson(json, "Backlight", ui_get_backlight(), 0);
+  appendJson(json, "Volume", ui_get_volume(), 0);
+  appendJson(json, "BeepTone", ui_get_beep_tone(), 0);
+  appendJson(json, "BootMode", ui_get_boot_mode(), 0);
+  int modes = ui_get_modes_shown();
+  appendJson(json, "ModeExtract", (modes & 1) ? 1 : 0, 0);
+  appendJson(json, "ModePower", (modes & 2) ? 1 : 0, 0);
+  appendJson(json, "ModeProfile", (modes & 4) ? 1 : 0, 0);
   char hex[32];
   snprintf(hex, sizeof(hex), ",\"ButtonColor\":\"#%06lx\"", (unsigned long)ui_get_button_color());
   json += hex;
@@ -245,6 +255,26 @@ static void applySettings(const ApiArgs &args) {
   if (readHexColorArg(args, "ButtonColor", buttonColor)) ui_set_button_color(buttonColor);
   if (readArg(args, "Fahrenheit", 0.0, value)) ui_set_use_fahrenheit(value != 0);
   if (readArg(args, "Decimals", 0.0, value)) ui_set_show_decimals(value != 0);
+  // Clamped by the UI: backlight 5-100 %, volume 0-100 %, tone 500-4000 Hz.
+  if (readArg(args, "Backlight", 0.0, value)) ui_set_backlight((int)value);
+  if (readArg(args, "Volume", 0.0, value)) ui_set_volume((int)value);
+  if (readArg(args, "BeepTone", 0.0, value)) ui_set_beep_tone((int)value);
+  // Modes shown: each one present changes its bit; at least one stays shown
+  // and the boot mode moves to a shown one (applied together by the UI).
+  {
+    static const char *const modeArgs[3] = { "ModeExtract", "ModePower", "ModeProfile" };
+    int modes = ui_get_modes_shown();
+    bool modesGiven = false;
+    for (int k = 0; k < 3; k++) {
+      if (readArg(args, modeArgs[k], 0.0, value)) {
+        modesGiven = true;
+        if (value != 0) modes |= 1 << k;
+        else modes &= ~(1 << k);
+      }
+    }
+    if (modesGiven) ui_set_modes_shown(modes);
+  }
+  if (readArg(args, "BootMode", 0.0, value)) ui_set_boot_mode((int)value);
 
   // Network (an invalid name is ignored; the page shows the stored one)
   if (args.has("DeviceName")) setDeviceName(args.get("DeviceName").c_str());
@@ -348,10 +378,11 @@ bool apiHandle(const String &method, const String &path, const ApiArgs &args,
     if (json.length() == 0) respond(out, 404, "text/plain", "Empty slot");
     else respond(out, 200, "application/json", json);
   }
-  // POST /brewSave?slot=A|B|C: saves the finished brew into that slot.
+  // POST /brewSave?slot=A|B|C[&name=N]: saves the finished brew into that slot.
   else if (path == "/brewSave") {
     String slot = args.get("slot");
-    BrewSlotResult result = slot.length() == 1 ? brewHistorySaveSlot(slot[0]) : BREW_SLOT_INVALID;
+    String name = args.get("name");
+    BrewSlotResult result = slot.length() == 1 ? brewHistorySaveSlot(slot[0], name.c_str()) : BREW_SLOT_INVALID;
     switch (result) {
       case BREW_SLOT_SAVED:   respond(out, 200, "text/plain", "Saved to slot " + slot); break;
       case BREW_SLOT_INVALID: respond(out, 400, "text/plain", "Unknown slot"); break;
@@ -360,13 +391,44 @@ bool apiHandle(const String &method, const String &path, const ApiArgs &args,
       default:                respond(out, 500, "text/plain", "Could not write the slot"); break;
     }
   }
-  // POST /brewImport?slot=A|B|C&mode=2|3&power=P, body: the samples, one per
+  // POST /brewRename?slot=A|B|C&name=N: names the brew saved in that slot.
+  else if (path == "/brewRename") {
+    String slot = args.get("slot");
+    String name = args.get("name");
+    BrewSlotResult result = slot.length() == 1 ? brewHistoryRenameSlot(slot[0], name.c_str()) : BREW_SLOT_INVALID;
+    switch (result) {
+      case BREW_SLOT_SAVED:   respond(out, 200, "text/plain", name.length() ? "Renamed slot " + slot : "Name removed from slot " + slot); break;
+      case BREW_SLOT_INVALID: respond(out, 400, "text/plain", "Unknown slot"); break;
+      case BREW_SLOT_EMPTY:   respond(out, 404, "text/plain", "Slot " + slot + " is empty"); break;
+      default:                respond(out, 500, "text/plain", "Could not write the slot"); break;
+    }
+  }
+  // POST /brewAdjust?slot=A|B|C&offset=C&heaterPower=P: saves an adjustment
+  // with that profile (offset +-5 C; heater power 50-100 %, 0 = as brewed).
+  else if (path == "/brewAdjust") {
+    String slot = args.get("slot");
+    BrewSlotResult result = slot.length() == 1
+      ? brewHistoryAdjustSlot(slot[0], args.get("offset").toFloat(), args.get("heaterPower").toInt())
+      : BREW_SLOT_INVALID;
+    switch (result) {
+      case BREW_SLOT_SAVED:   respond(out, 200, "text/plain", "Adjustment saved with slot " + slot); break;
+      case BREW_SLOT_INVALID: respond(out, 400, "text/plain", "Unknown slot"); break;
+      case BREW_SLOT_EMPTY:   respond(out, 404, "text/plain", "Slot " + slot + " is empty"); break;
+      default:                respond(out, 500, "text/plain", "Could not write the slot"); break;
+    }
+  }
+  // POST /brewImport?slot=A|B|C&mode=2|3&power=P[&preheatDelta=C][&name=N][&offset=C&heaterPower=P], body: the samples, one per
   // line (see brewHistoryImportSlot); the settings page converts an exported
   // .json file into this.
   else if (path == "/brewImport") {
     String slot = args.get("slot");
     BrewSlotResult result = slot.length() == 1
-      ? brewHistoryImportSlot(slot[0], args.get("mode").toInt(), args.get("power").toInt(), body.c_str())
+      ? brewHistoryImportSlot(slot[0], args.get("mode").toInt(), args.get("power").toInt(),
+                              args.has("preheatDelta") && args.get("preheatDelta").length() > 0
+                                ? args.get("preheatDelta").toFloat() : NAN,
+                              args.get("name").c_str(),
+                              args.get("offset").length() ? args.get("offset").toFloat() : 0.0f,
+                              args.get("heaterPower").toInt(), body.c_str())
       : BREW_SLOT_INVALID;
     switch (result) {
       case BREW_SLOT_SAVED:    respond(out, 200, "text/plain", "Imported into slot " + slot); break;

@@ -59,4 +59,25 @@ targets:
         # Only the system's own encryption (HTTPS): App Store Connect does not
         # ask for export compliance on each build.
         ITSAppUsesNonExemptEncryption: false
+        # Brew files downloaded from the settings page (.mokabot, JSON): the
+        # app opens them (Files, Mail, AirDrop, Messages...) to import them.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.mokabot.brew
+            UTTypeDescription: MokaBot brew
+            UTTypeConformsTo:
+              - public.json
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - mokabot
+              public.mime-type:
+                - application/x-mokabot
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: MokaBot brew
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.mokabot.brew
+        # Opened files are copied to the app (read once, then imported).
+        LSSupportsOpeningDocumentsInPlace: false
     scheme: {}

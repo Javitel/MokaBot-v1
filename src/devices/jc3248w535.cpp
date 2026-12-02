@@ -46,7 +46,9 @@
 #define I2S_BCK_PIN   42
 #define I2S_LRCK_PIN  2
 #define I2S_DOUT_PIN  41
-#define BEEP_AMPLITUDE 6000   // no codec volume: the level is the amplitude
+// No codec volume: the level is the amplitude. 100 % volume; the 70 %
+// default gives about the earlier fixed 6000.
+#define BEEP_AMPLITUDE 12000
 
 static Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     LCD_QSPI_CS, LCD_QSPI_CLK, LCD_QSPI_D0, LCD_QSPI_D1, LCD_QSPI_D2, LCD_QSPI_D3);
@@ -55,6 +57,17 @@ static Arduino_GFX *panel = new Arduino_AXS15231B(
     bus, GFX_NOT_DEFINED /* RST */, 0, false, LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 0,
     axs15231b_320480_type1_init_operations, sizeof(axs15231b_320480_type1_init_operations));
 static Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel, 0, 0, DISPLAY_ROTATION);
+
+// Backlight: PWM on LCD_BL (0-255). Default 78 % (the earlier fixed 200).
+#define BACKLIGHT_DEFAULT_PERCENT 78
+
+void displaySetBacklight(uint8_t percent) {
+  if (percent < BACKLIGHT_MIN_PERCENT) percent = BACKLIGHT_MIN_PERCENT;
+  if (percent > 100) percent = 100;
+  analogWrite(LCD_BL, (percent * 255 + 50) / 100);
+}
+
+uint8_t displayDefaultBacklight(void) { return BACKLIGHT_DEFAULT_PERCENT; }
 
 int boardTouchRead(int16_t *xs, int16_t *ys, int max) {
   return axs15231bTouchRead(TouchWire, LCD_WIDTH, LCD_HEIGHT, DISPLAY_ROTATION, xs, ys, max);
@@ -73,13 +86,14 @@ void displayInit() {
   gfx->fillScreen(RGB565_BLACK);
   gfx->flush();
   pinMode(LCD_BL, OUTPUT);
-  analogWrite(LCD_BL, 200);
+  displaySetBacklight(BACKLIGHT_DEFAULT_PERCENT);
 
   canvasDisplayBegin(gfx, LCD_WIDTH, LCD_HEIGHT, DISPLAY_ROTATION);
   touchInputBegin(BOARD_TOUCH_POLL_MS);
 }
 
 bool boardBeepBegin() { return i2sBeepBegin(I2S_BCK_PIN, I2S_LRCK_PIN, I2S_DOUT_PIN, -1, -1, BEEP_AMPLITUDE); }
+void boardBeepConfigure(uint16_t freqHz, uint8_t volumePercent) { i2sBeepConfigure(freqHz, volumePercent); }
 void boardBeepTone() { i2sBeepTone(); }
 void boardBeepSilence(uint32_t ms) { i2sBeepSilence(ms); }
 

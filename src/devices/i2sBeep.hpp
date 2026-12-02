@@ -9,7 +9,11 @@
 #define I2S_BEEP_SAMPLE_RATE 16000
 
 // Starts I2S on these pins (din / mck: -1 when unused) at 16 kHz, 16-bit
-// stereo, and prepares the tone at this amplitude (of 32767). False on failure.
-bool i2sBeepBegin(int bck, int ws, int dout, int din, int mck, int16_t amplitude);
+// stereo. maxAmplitude (of 32767) is the tone at 100 % volume. False on
+// failure.
+bool i2sBeepBegin(int bck, int ws, int dout, int din, int mck, int16_t maxAmplitude);
+// Rebuilds the tone: frequency, and volume 1-100 % (amplitude grows with
+// its square, so the slider feels even to the ear).
+void i2sBeepConfigure(uint16_t freqHz, uint8_t volumePercent);
 void i2sBeepTone();
 void i2sBeepSilence(uint32_t ms);

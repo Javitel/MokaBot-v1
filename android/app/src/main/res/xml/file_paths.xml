@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files the app shares (FileProvider): brews downloaded from the settings
+     page, written to cache/shared/ for the share sheet. -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

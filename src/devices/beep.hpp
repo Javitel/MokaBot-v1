@@ -10,9 +10,13 @@
 
 #include <stdint.h>
 
-#define BEEP_FREQ_HZ  2000
+#define BEEP_FREQ_HZ  2000  // default tone
 #define BEEP_MS       40
 #define BEEP_GAP_MS   120   // between the two tones of beepDouble()
+// Settings (screen settings panel, saved by the UI): tone and volume.
+#define BEEP_FREQ_MIN_HZ   500
+#define BEEP_FREQ_MAX_HZ   4000
+#define BEEP_VOLUME_DEFAULT 70   // %; 0 = silent
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +27,12 @@ void beepInit(void);
 // Non-blocking: queue a single / double beep.
 void beep(void);
 void beepDouble(void);
+// Volume 0-100 % (0: no beeps) and tone BEEP_FREQ_MIN_HZ-BEEP_FREQ_MAX_HZ
+// (clamped). Taken by the next beep.
+void beepSetVolume(uint8_t percent);
+void beepSetFrequency(uint16_t hz);
+uint8_t beepGetVolume(void);
+uint16_t beepGetFrequency(void);
 
 #ifdef __cplusplus
 }
@@ -30,7 +40,12 @@ void beepDouble(void);
 // Board hooks (beep.cpp calls them from its task).
 // Starts the audio output; false when it is not available (no beeps).
 bool boardBeepBegin();
-// Plays one tone (BEEP_FREQ_HZ for BEEP_MS), returning when it is done.
+// Sets the tone's frequency and volume (0-100 %, never 0: silence skips the
+// tone instead). Called from the beep task before a tone after a change,
+// and once by beepInit() after boardBeepBegin().
+void boardBeepConfigure(uint16_t freqHz, uint8_t volumePercent);
+// Plays one tone (the configured frequency for BEEP_MS), returning when it is
+// done.
 void boardBeepTone();
 // Silence for ms (the gap of beepDouble()).
 void boardBeepSilence(uint32_t ms);

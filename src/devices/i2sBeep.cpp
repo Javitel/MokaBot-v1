@@ -14,23 +14,32 @@ static I2SClass i2s;
 static int16_t toneBuffer[TONE_SAMPLES * 2];         // interleaved stereo
 static int16_t silenceBuffer[SILENCE_SAMPLES * 2];
 
-bool i2sBeepBegin(int bck, int ws, int dout, int din, int mck, int16_t amplitude) {
+static int16_t fullAmplitude = 8000;
+
+bool i2sBeepBegin(int bck, int ws, int dout, int din, int mck, int16_t maxAmplitude) {
+  fullAmplitude = maxAmplitude;
   i2s.setPins(bck, ws, dout, din, mck);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) {
     Serial.println("I2S init failed");
     return false;
   }
+  i2sBeepConfigure(BEEP_FREQ_HZ, BEEP_VOLUME_DEFAULT);
+  return true;
+}
+
+void i2sBeepConfigure(uint16_t freqHz, uint8_t volumePercent) {
+  float level = volumePercent / 100.0f;
+  float amplitude = fullAmplitude * level * level;
   // The tone with a short fade in/out, on both channels: a mono amplifier
   // plays one of them, depending on how it is wired.
   for (int n = 0; n < TONE_SAMPLES; n++) {
     float envelope = 1.0f;
     if (n < FADE_SAMPLES) envelope = (float)n / FADE_SAMPLES;
     else if (n > TONE_SAMPLES - FADE_SAMPLES) envelope = (float)(TONE_SAMPLES - n) / FADE_SAMPLES;
-    int16_t sample = (int16_t)(amplitude * envelope * sinf(2.0f * PI * BEEP_FREQ_HZ * n / SAMPLE_RATE));
+    int16_t sample = (int16_t)(amplitude * envelope * sinf(2.0f * PI * freqHz * n / SAMPLE_RATE));
     toneBuffer[2 * n] = sample;
     toneBuffer[2 * n + 1] = sample;
   }
-  return true;
 }
 
 void i2sBeepTone() {

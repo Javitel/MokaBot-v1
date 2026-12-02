@@ -4,19 +4,27 @@
 // Project name: MokaBot
 
 #include "ui.h"
+#include <math.h>
 #include "logic/webserver.hpp"
 #include "games/gameboy.hpp"
 #include "games/doom.hpp"
 #include "nvs.h"
 #include "devices/beep.hpp"
+#include "devices/display.hpp"
 #include "logic/ota.hpp"
 #include "logic/brewHistory.hpp"
+#include "logic/moka.hpp"
 
 #define UI_NVS_NAMESPACE "ui"
 #define UI_NVS_COLOR_KEY "btnColor"
 #define UI_NVS_DECIMALS_KEY "decimals"
 #define UI_NVS_FAHRENHEIT_KEY "fahrenheit"
 #define UI_NVS_POWER_KEY "powerPct"
+#define UI_NVS_BACKLIGHT_KEY "backlight"
+#define UI_NVS_VOLUME_KEY "volume"
+#define UI_NVS_TONE_KEY "beepHz"
+#define UI_NVS_MODES_KEY "modes"
+#define UI_NVS_BOOT_MODE_KEY "bootMode"
 
 //orange
 uint32_t color = 0xeb9039; 
@@ -40,36 +48,104 @@ void ui_ScreenBoot_screen_init(void)
     lv_obj_center(ui_SplashImage);
 }
 
-static lv_obj_t * ui_ButtonColor;
-static lv_obj_t * ui_ColorPanel;
-// Full-screen layer behind the open colour panel: tapping outside the panel
-// closes it without saving.
-static lv_obj_t * ui_ColorBackdrop;
-// Colour when the panel was opened, restored when it is closed without saving
-// (the wheel/slider preview the colour live).
-static uint32_t colorBeforeEdit;
-static lv_obj_t * ui_ButtonUnits;
-static lv_obj_t * ui_ButtonHelp;
-static lv_obj_t * ui_LabelUnits;
-//Color Selector Objects
-static lv_obj_t * ui_ColorWheel;
-
-static lv_obj_t * ui_BrightnessSlider;
-static lv_obj_t * ui_ColorSave;
+static lv_obj_t * ui_ButtonSettings;
 
 static volatile bool showDecimals = true;
 static volatile bool useFahrenheit = false;
 
+// ---- Settings panel ----------------------------------------------------------
+// The gear button opens it: side tabs Screen (button colour, backlight),
+// Sound (volume, beep tone), Brew (default brewing mode, modes shown,
+// units and decimals) and Info (the
+// help pages, the board and its firmware). Changes preview live; Save keeps
+// them, a tap outside the panel restores them.
+#define SETTINGS_TAB_SCREEN 0
+#define SETTINGS_TAB_SOUND  1
+#define SETTINGS_TAB_MODES  2   // "Brew": modes, units, decimals
+#define SETTINGS_TAB_INFO   3
+#define SETTINGS_TAB_COUNT  4
+
+#define MODES_ALL        0x07   // one bit per page (1 << PAGE_*)
+#define TONE_STEP_HZ     100
+
+static lv_obj_t * ui_SettingsPanel;
+// Full-screen layer behind the open panel: tapping outside the panel closes
+// it without saving.
+static lv_obj_t * ui_SettingsBackdrop;
+static lv_obj_t * ui_SettingsTabs[SETTINGS_TAB_COUNT];
+static lv_obj_t * ui_SettingsPages[SETTINGS_TAB_COUNT];
+static lv_obj_t * ui_SettingsSave;
+static lv_obj_t * ui_ColorWheel;
+static lv_obj_t * ui_ShadeSlider;
+static lv_obj_t * ui_BacklightSlider;
+static lv_obj_t * ui_BacklightLabel;
+static lv_obj_t * ui_VolumeSlider;
+static lv_obj_t * ui_VolumeLabel;
+static lv_obj_t * ui_ToneSlider;
+static lv_obj_t * ui_ToneLabel;
+// Modes tab, indexed by PAGE_*: the boot mode (one selected) and the modes
+// shown (each on or off). Plain buttons coloured by state: the button
+// matrix and checkbox widgets are not built (lv_conf.h, flash).
+static lv_obj_t * ui_BootModeButtons[3];
+static lv_obj_t * ui_ModeButtons[3];
+static lv_obj_t * ui_ModeLabels[3];
+// Brew tab, beside the modes: temperatures in Fahrenheit, decimals shown.
+static lv_obj_t * ui_UnitsSwitch;
+static lv_obj_t * ui_DecimalsSwitch;
+// Beside each switch, what it selects now: °C / °F, 96 / 96.4.
+static lv_obj_t * ui_UnitsValue;
+static lv_obj_t * ui_DecimalsValue;
+static int settingsTab = SETTINGS_TAB_SCREEN;
+
+// Saved settings (NVS), and the values when the panel was opened, restored
+// when it is closed without saving.
+static uint8_t backlightPercent;          // set by ui_load_device_settings()
+static uint8_t volumePercent = BEEP_VOLUME_DEFAULT;
+static uint16_t toneHz = BEEP_FREQ_HZ;
+static uint8_t bootPage = 0;              // PAGE_EXTRACT
+static uint8_t modesShown = MODES_ALL;
+static uint32_t colorBeforeEdit;
+static uint8_t backlightBeforeEdit, volumeBeforeEdit, bootPageBeforeEdit, modesBeforeEdit;
+static uint16_t toneBeforeEdit;
+static bool fahrenheitBeforeEdit, decimalsBeforeEdit;
+
+static void update_settings_tabs(void);
+static void show_modes(void);
+// Help pages in the Info tab (help section below).
+static lv_obj_t * ui_HelpTitle;
+static lv_obj_t * ui_HelpText;
+static lv_obj_t * ui_HelpScroll;
+static void help_show_page(int page);
+static void help_button_event(lv_event_t * e);
+
+// Board and firmware for the Info tab (ota-images.py defines them from
+// platformio.ini: custom_board_label and the version).
+#ifndef BOARD_LABEL
+#define BOARD_LABEL "Unknown board"
+#endif
+#ifndef FIRMWARE_VERSION
+#define FIRMWARE_VERSION "dev"
+#endif
+
 // Applies the accent colour to every button on the main screen.
 static void apply_button_color(lv_color_t c)
 {
-    lv_obj_t * buttons[] = { ui_ColorSave,ui_Button1, ui_Button2, ui_Button3, ui_Button4, ui_Button5, ui_ButtonIP, ui_ButtonColor, ui_ButtonUnits, ui_ButtonHelp };
+    lv_obj_t * buttons[] = { ui_SettingsSave, ui_Button1, ui_Button2, ui_Button3, ui_Button4, ui_Button5, ui_ButtonIP, ui_ButtonSettings };
     for(size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
         lv_obj_set_style_bg_color(buttons[i], c, LV_STATE_DEFAULT);
     }
+    lv_obj_t * sliders[] = { ui_ShadeSlider, ui_BacklightSlider, ui_VolumeSlider, ui_ToneSlider };
+    for(size_t i = 0; i < sizeof(sliders) / sizeof(sliders[0]); i++) {
+        lv_obj_set_style_bg_color(sliders[i], c, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(sliders[i], c, LV_PART_KNOB);
+    }
+    lv_obj_set_style_bg_color(ui_UnitsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(ui_DecimalsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    update_settings_tabs();
+    show_modes();
 }
 
-// Takes the wheel's current colour (hue/saturation from the wheel, brightness
+// Takes the wheel's current colour (hue/saturation from the wheel, shade
 // from the slider) as the new button colour.
 static void update_color_from_wheel(lv_obj_t * wheel)
 {
@@ -83,7 +159,7 @@ static void color_wheel_event(lv_event_t * e)
     update_color_from_wheel(lv_event_get_target(e));
 }
 
-static void brightness_slider_event(lv_event_t * e)
+static void shade_slider_event(lv_event_t * e)
 {
     lv_obj_t * wheel = lv_event_get_user_data(e);
     lv_color_hsv_t hsv = lv_colorwheel_get_hsv(wheel);
@@ -110,6 +186,41 @@ static void nvs_write_u32(const char * key, uint32_t value)
     nvs_close(handle);
 }
 
+// A valid set of modes shown (at least one) and a boot mode among them.
+static void fix_modes(void)
+{
+    modesShown &= MODES_ALL;
+    if(modesShown == 0) modesShown = MODES_ALL;
+    if(bootPage > 2 || !(modesShown & (1 << bootPage))) {
+        for(bootPage = 0; bootPage < 2 && !(modesShown & (1 << bootPage)); bootPage++);
+    }
+}
+
+static uint8_t clamp_backlight(uint32_t percent)
+{
+    if(percent < BACKLIGHT_MIN_PERCENT) return BACKLIGHT_MIN_PERCENT;
+    return percent > 100 ? 100 : percent;
+}
+
+static uint16_t clamp_tone(uint32_t hz)
+{
+    if(hz < BEEP_FREQ_MIN_HZ) hz = BEEP_FREQ_MIN_HZ;
+    if(hz > BEEP_FREQ_MAX_HZ) hz = BEEP_FREQ_MAX_HZ;
+    return (hz + TONE_STEP_HZ / 2) / TONE_STEP_HZ * TONE_STEP_HZ;
+}
+
+void ui_load_device_settings(void)
+{
+    uint32_t saved;
+    backlightPercent = displayDefaultBacklight();
+    if(nvs_read_u32(UI_NVS_BACKLIGHT_KEY, &saved)) backlightPercent = clamp_backlight(saved);
+    if(nvs_read_u32(UI_NVS_VOLUME_KEY, &saved)) volumePercent = saved > 100 ? 100 : saved;
+    if(nvs_read_u32(UI_NVS_TONE_KEY, &saved)) toneHz = clamp_tone(saved);
+    displaySetBacklight(backlightPercent);
+    beepSetVolume(volumePercent);
+    beepSetFrequency(toneHz);
+}
+
 // Loads the saved UI preferences from NVS; keeps the defaults if none are stored.
 // Defined with the power page below.
 static void load_power_percent(void);
@@ -120,6 +231,9 @@ void ui_load_preferences(void)
     if(nvs_read_u32(UI_NVS_COLOR_KEY, &saved)) color = saved;
     if(nvs_read_u32(UI_NVS_DECIMALS_KEY, &saved)) showDecimals = saved != 0;
     if(nvs_read_u32(UI_NVS_FAHRENHEIT_KEY, &saved)) useFahrenheit = saved != 0;
+    if(nvs_read_u32(UI_NVS_MODES_KEY, &saved)) modesShown = saved;
+    if(nvs_read_u32(UI_NVS_BOOT_MODE_KEY, &saved)) bootPage = saved;
+    fix_modes();
     load_power_percent();
 }
 
@@ -133,28 +247,6 @@ bool ui_use_fahrenheit(void)
     return useFahrenheit;
 }
 
-static void toggle_units(void)
-{
-    useFahrenheit = !useFahrenheit;
-    lv_label_set_text(ui_LabelUnits, useFahrenheit ? "°F" : "°C");
-    nvs_write_u32(UI_NVS_FAHRENHEIT_KEY, useFahrenheit);
-}
-
-// Short click toggles Celsius/Fahrenheit, long press toggles decimals.
-// SHORT_CLICKED (not CLICKED) so a long press does not also switch units.
-static void units_button_event(lv_event_t * e)
-{
-    lv_event_code_t code = lv_event_get_code(e);
-    if(code == LV_EVENT_SHORT_CLICKED) {
-        beep();
-        toggle_units();
-    }
-    else if(code == LV_EVENT_LONG_PRESSED) {
-        beepDouble();
-        showDecimals = !showDecimals;
-        nvs_write_u32(UI_NVS_DECIMALS_KEY, showDecimals);
-    }
-}
 // Colour requested from another task (the web server); applied by
 // pending_settings_timer in the LVGL context, since LVGL is not thread safe.
 static volatile bool colorPending = false;
@@ -185,9 +277,12 @@ void ui_set_show_decimals(bool enabled)
     pendingDecimals = enabled ? 1 : 0;
 }
 
+static void apply_pending_device_settings(void);
+
 // Applies settings queued by other tasks, in the LVGL context.
 static void pending_settings_timer(lv_timer_t * timer)
 {
+    apply_pending_device_settings();
     if(colorPending) {
         colorPending = false;
         color = pendingColor;
@@ -197,7 +292,6 @@ static void pending_settings_timer(lv_timer_t * timer)
     if(pendingFahrenheit >= 0) {
         useFahrenheit = pendingFahrenheit == 1;
         pendingFahrenheit = -1;
-        lv_label_set_text(ui_LabelUnits, useFahrenheit ? "°F" : "°C");
         nvs_write_u32(UI_NVS_FAHRENHEIT_KEY, useFahrenheit);
     }
     if(pendingDecimals >= 0) {
@@ -207,81 +301,439 @@ static void pending_settings_timer(lv_timer_t * timer)
     }
 }
 
+// Page changes after the modes shown change (pages section below).
+static void leave_hidden_page(void);
+
+// ---- Settings from other tasks (web pages / apps) ----------------------------
+// Queued like the colour and applied by pending_settings_timer in the LVGL
+// context; -1 / 0 = nothing pending.
+static volatile int16_t pendingBacklight = -1;
+static volatile int16_t pendingVolume = -1;
+static volatile int32_t pendingTone = -1;
+static volatile int8_t pendingBootPage = -1;
+static volatile int8_t pendingModes = -1;
+
+void ui_set_backlight(int percent) { pendingBacklight = clamp_backlight(percent < 0 ? 0 : percent); }
+void ui_set_volume(int percent) { pendingVolume = percent < 0 ? 0 : (percent > 100 ? 100 : percent); }
+void ui_set_beep_tone(int hz) { pendingTone = clamp_tone(hz < 0 ? 0 : hz); }
+void ui_set_boot_mode(int mode) { if(mode >= 0 && mode <= 2) pendingBootPage = mode; }
+void ui_set_modes_shown(int mask) { if((mask & MODES_ALL) != 0) pendingModes = mask & MODES_ALL; }
+int ui_get_backlight(void) { return backlightPercent; }
+int ui_get_volume(void) { return volumePercent; }
+int ui_get_beep_tone(void) { return toneHz; }
+int ui_get_boot_mode(void) { return bootPage; }
+int ui_get_modes_shown(void) { return modesShown; }
+
+// In the LVGL context (pending_settings_timer).
+static void apply_pending_device_settings(void)
+{
+    if(pendingBacklight >= 0) {
+        backlightPercent = pendingBacklight;
+        pendingBacklight = -1;
+        displaySetBacklight(backlightPercent);
+        nvs_write_u32(UI_NVS_BACKLIGHT_KEY, backlightPercent);
+    }
+    if(pendingVolume >= 0) {
+        volumePercent = pendingVolume;
+        pendingVolume = -1;
+        beepSetVolume(volumePercent);
+        nvs_write_u32(UI_NVS_VOLUME_KEY, volumePercent);
+    }
+    if(pendingTone >= 0) {
+        toneHz = pendingTone;
+        pendingTone = -1;
+        beepSetFrequency(toneHz);
+        nvs_write_u32(UI_NVS_TONE_KEY, toneHz);
+    }
+    if(pendingModes >= 0 || pendingBootPage >= 0) {
+        if(pendingModes >= 0) modesShown = pendingModes;
+        // A boot mode sent with the modes is checked against the new ones.
+        if(pendingBootPage >= 0) bootPage = pendingBootPage;
+        pendingModes = -1;
+        pendingBootPage = -1;
+        fix_modes();
+        nvs_write_u32(UI_NVS_MODES_KEY, modesShown);
+        nvs_write_u32(UI_NVS_BOOT_MODE_KEY, bootPage);
+        leave_hidden_page();
+    }
+}
+
+// ---- Panel --------------------------------------------------------------------
+
+static void update_settings_tabs(void)
+{
+    for(int i = 0; i < SETTINGS_TAB_COUNT; i++) {
+        bool selected = i == settingsTab;
+        lv_obj_set_style_bg_color(ui_SettingsTabs[i],
+                                  selected ? lv_color_hex(color) : lv_palette_main(LV_PALETTE_GREY), LV_STATE_DEFAULT);
+        if(selected) lv_obj_clear_flag(ui_SettingsPages[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(ui_SettingsPages[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void settings_tab_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    settingsTab = (int)(intptr_t)lv_event_get_user_data(e);
+    update_settings_tabs();
+}
+
+static void show_backlight_label(void)
+{
+    lv_label_set_text_fmt(ui_BacklightLabel, "Backlight  %d %%", backlightPercent);
+}
+
+static void show_volume_label(void)
+{
+    if(volumePercent == 0) lv_label_set_text(ui_VolumeLabel, "Volume  off");
+    else lv_label_set_text_fmt(ui_VolumeLabel, "Volume  %d %%", volumePercent);
+}
+
+static void show_tone_label(void)
+{
+    lv_label_set_text_fmt(ui_ToneLabel, "Beep tone  %d Hz", toneHz);
+}
+
+static void backlight_slider_event(lv_event_t * e)
+{
+    backlightPercent = clamp_backlight(lv_slider_get_value(lv_event_get_target(e)));
+    displaySetBacklight(backlightPercent);
+    show_backlight_label();
+}
+
+// Sound sliders: preview live, and a beep with the new setting when released.
+static void volume_slider_event(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_VALUE_CHANGED) {
+        volumePercent = lv_slider_get_value(lv_event_get_target(e));
+        beepSetVolume(volumePercent);
+        show_volume_label();
+    }
+    else if(code == LV_EVENT_RELEASED) beep();
+}
+
+static void tone_slider_event(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_VALUE_CHANGED) {
+        toneHz = clamp_tone(lv_slider_get_value(lv_event_get_target(e)) * TONE_STEP_HZ);
+        beepSetFrequency(toneHz);
+        show_tone_label();
+    }
+    else if(code == LV_EVENT_RELEASED) beep();
+}
+
+// Modes tab: shows bootPage / modesShown on its buttons, in the accent colour
+// when selected / shown. A hidden mode cannot be the boot mode (disabled).
+static const char * const MODE_NAMES[3] = { "Extract", "Manual power", "Profile" };
+
+static void show_modes(void)
+{
+    lv_color_t accent = lv_color_hex(color);
+    lv_color_t off = lv_palette_main(LV_PALETTE_GREY);
+    for(int i = 0; i < 3; i++) {
+        bool shown = modesShown & (1 << i);
+        lv_obj_set_style_bg_color(ui_ModeButtons[i], shown ? accent : off, LV_STATE_DEFAULT);
+        lv_label_set_text_fmt(ui_ModeLabels[i], "%s %s", shown ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE, MODE_NAMES[i]);
+        lv_obj_set_style_bg_color(ui_BootModeButtons[i], i == bootPage ? accent : off, LV_STATE_DEFAULT);
+        if(shown) lv_obj_clear_state(ui_BootModeButtons[i], LV_STATE_DISABLED);
+        else lv_obj_add_state(ui_BootModeButtons[i], LV_STATE_DISABLED);
+    }
+}
+
+static void boot_mode_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int page = (int)(intptr_t)lv_event_get_user_data(e);
+    if(!(modesShown & (1 << page))) return;
+    beep();
+    bootPage = page;
+    show_modes();
+}
+
+static void mode_toggle_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int page = (int)(intptr_t)lv_event_get_user_data(e);
+    uint8_t modes = modesShown ^ (1 << page);
+    // At least one mode stays shown.
+    if((modes & MODES_ALL) == 0) {
+        beepDouble();
+        return;
+    }
+    beep();
+    modesShown = modes;
+    // The boot mode moves off a hidden one.
+    fix_modes();
+    show_modes();
+}
+
+// Units / decimals switches: set to the current values, each with the
+// choice shown beside it.
+static void show_units(void)
+{
+    if(useFahrenheit) lv_obj_add_state(ui_UnitsSwitch, LV_STATE_CHECKED);
+    else lv_obj_clear_state(ui_UnitsSwitch, LV_STATE_CHECKED);
+    if(showDecimals) lv_obj_add_state(ui_DecimalsSwitch, LV_STATE_CHECKED);
+    else lv_obj_clear_state(ui_DecimalsSwitch, LV_STATE_CHECKED);
+    lv_label_set_text(ui_UnitsValue, useFahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C");
+    lv_label_set_text(ui_DecimalsValue, showDecimals ? "96.4" : "96");
+}
+
+// Pressed: Celsius <-> Fahrenheit, whole <-> decimal numbers. Live, saved
+// with the panel.
+static void units_switch_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    beep();
+    useFahrenheit = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    show_units();
+}
+
+static void decimals_switch_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    beep();
+    showDecimals = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    show_units();
+}
+
+static void close_settings_panel(void)
+{
+    lv_obj_add_flag(ui_SettingsPanel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_SettingsBackdrop, LV_OBJ_FLAG_HIDDEN);
+}
+
 // Hides the panel instead of deleting it: the Save button lives inside the
 // panel, and freeing it while LVGL is still dispatching its event crashes.
-static void color_close_event(lv_event_t * e)
+static void settings_save_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     beep();
     nvs_write_u32(UI_NVS_COLOR_KEY, color);
-    lv_obj_set_style_bg_color(e->current_target, lv_color_hex(color), LV_STATE_DEFAULT);
-    lv_obj_add_flag(ui_ColorPanel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui_ColorBackdrop, LV_OBJ_FLAG_HIDDEN);
+    nvs_write_u32(UI_NVS_BACKLIGHT_KEY, backlightPercent);
+    nvs_write_u32(UI_NVS_VOLUME_KEY, volumePercent);
+    nvs_write_u32(UI_NVS_TONE_KEY, toneHz);
+    nvs_write_u32(UI_NVS_MODES_KEY, modesShown);
+    nvs_write_u32(UI_NVS_BOOT_MODE_KEY, bootPage);
+    nvs_write_u32(UI_NVS_FAHRENHEIT_KEY, useFahrenheit);
+    nvs_write_u32(UI_NVS_DECIMALS_KEY, showDecimals);
+    close_settings_panel();
+    // The page shown now may just have been hidden.
+    leave_hidden_page();
 }
 
-// Tap outside the panel: discard the previewed colour and close.
-static void color_cancel_event(lv_event_t * e)
+// Tap outside the panel: discard the previewed settings and close.
+static void settings_cancel_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     color = colorBeforeEdit;
     apply_button_color(lv_color_hex(color));
-    lv_obj_add_flag(ui_ColorPanel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui_ColorBackdrop, LV_OBJ_FLAG_HIDDEN);
+    backlightPercent = backlightBeforeEdit;
+    displaySetBacklight(backlightPercent);
+    volumePercent = volumeBeforeEdit;
+    beepSetVolume(volumePercent);
+    toneHz = toneBeforeEdit;
+    beepSetFrequency(toneHz);
+    bootPage = bootPageBeforeEdit;
+    modesShown = modesBeforeEdit;
+    useFahrenheit = fahrenheitBeforeEdit;
+    showDecimals = decimalsBeforeEdit;
+    close_settings_panel();
 }
 
-// Builds the colour panel once, hidden; it is shown/hidden from then on.
-static void create_color_panel(void)
+static lv_obj_t * settings_label(lv_obj_t * parent, const char * text, lv_coord_t y)
 {
+    lv_obj_t * label = lv_label_create(parent);
+    lv_label_set_text(label, text);
+    lv_obj_set_pos(label, 0, y);
+    return label;
+}
+
+static lv_obj_t * settings_slider(lv_obj_t * parent, lv_coord_t x, lv_coord_t y, lv_coord_t w,
+                                  int32_t min, int32_t max, lv_event_cb_t cb, lv_event_code_t filter,
+                                  void * user_data)
+{
+    lv_obj_t * slider = lv_slider_create(parent);
+    lv_obj_set_width(slider, w);
+    lv_obj_set_pos(slider, x, y);
+    lv_slider_set_range(slider, min, max);
+    lv_obj_add_event_cb(slider, cb, filter, user_data);
+    return slider;
+}
+
+static lv_obj_t * settings_page(void)
+{
+    lv_obj_t * page = lv_obj_create(ui_SettingsPanel);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, 322, 280);
+    lv_obj_align(page, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE);
+    return page;
+}
+
+// Builds the settings panel once, hidden; it is shown/hidden from then on.
+static void create_settings_panel(void)
+{
+    static const char * tabNames[SETTINGS_TAB_COUNT] = {
+        LV_SYMBOL_IMAGE " Screen", LV_SYMBOL_AUDIO " Sound", LV_SYMBOL_LIST " Brew", "?  Info"
+    };
+
     // Created first so it sits below the panel; slightly dims the screen.
-    ui_ColorBackdrop = lv_obj_create(ui_Screen1);
-    lv_obj_set_size(ui_ColorBackdrop, LV_PCT(100), LV_PCT(100));
-    lv_obj_center(ui_ColorBackdrop);
-    lv_obj_set_style_radius(ui_ColorBackdrop, 0, LV_PART_MAIN);
-    lv_obj_set_style_border_width(ui_ColorBackdrop, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(ui_ColorBackdrop, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(ui_ColorBackdrop, LV_OPA_40, LV_PART_MAIN);
-    lv_obj_clear_flag(ui_ColorBackdrop, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(ui_ColorBackdrop, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(ui_ColorBackdrop, color_cancel_event, LV_EVENT_CLICKED, NULL);
+    ui_SettingsBackdrop = lv_obj_create(ui_Screen1);
+    lv_obj_set_size(ui_SettingsBackdrop, LV_PCT(100), LV_PCT(100));
+    lv_obj_center(ui_SettingsBackdrop);
+    lv_obj_set_style_radius(ui_SettingsBackdrop, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ui_SettingsBackdrop, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ui_SettingsBackdrop, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_SettingsBackdrop, LV_OPA_40, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_SettingsBackdrop, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui_SettingsBackdrop, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(ui_SettingsBackdrop, settings_cancel_event, LV_EVENT_CLICKED, NULL);
 
-    ui_ColorPanel = lv_obj_create(ui_Screen1);
-    lv_obj_set_size(ui_ColorPanel, 260, 300);
-    lv_obj_center(ui_ColorPanel);
-    lv_obj_clear_flag(ui_ColorPanel, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(ui_ColorPanel, LV_OBJ_FLAG_HIDDEN);
+    ui_SettingsPanel = lv_obj_create(ui_Screen1);
+    lv_obj_set_size(ui_SettingsPanel, 464, 304);
+    lv_obj_center(ui_SettingsPanel);
+    lv_obj_set_style_pad_all(ui_SettingsPanel, 10, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_SettingsPanel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui_SettingsPanel, LV_OBJ_FLAG_HIDDEN);
 
-    ui_ColorWheel = lv_colorwheel_create(ui_ColorPanel, true);
-    lv_obj_set_size(ui_ColorWheel, 170, 170);
-    lv_obj_align(ui_ColorWheel, LV_ALIGN_TOP_MID, 0, 0);
-    // Brightness has its own slider, so keep the wheel on hue only.
+    // Side tabs, Save at the bottom of the same column.
+    for(int i = 0; i < SETTINGS_TAB_COUNT; i++) {
+        lv_obj_t * tab = lv_btn_create(ui_SettingsPanel);
+        lv_obj_set_size(tab, 104, 50);
+        lv_obj_set_pos(tab, 0, i * 57);
+        lv_obj_add_event_cb(tab, settings_tab_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t * label = lv_label_create(tab);
+        lv_label_set_text(label, tabNames[i]);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_center(label);
+        ui_SettingsTabs[i] = tab;
+    }
+    ui_SettingsSave = lv_btn_create(ui_SettingsPanel);
+    lv_obj_set_size(ui_SettingsSave, 104, 46);
+    lv_obj_align(ui_SettingsSave, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_add_event_cb(ui_SettingsSave, settings_save_event, LV_EVENT_CLICKED, NULL);
+    lv_obj_t * saveLabel = lv_label_create(ui_SettingsSave);
+    lv_label_set_text(saveLabel, LV_SYMBOL_OK " Save");
+    lv_obj_center(saveLabel);
+
+    // Screen: button colour (hue wheel + shade) and backlight.
+    lv_obj_t * page = ui_SettingsPages[SETTINGS_TAB_SCREEN] = settings_page();
+    ui_ColorWheel = lv_colorwheel_create(page, true);
+    lv_obj_set_size(ui_ColorWheel, 130, 130);
+    lv_obj_set_pos(ui_ColorWheel, 0, 0);
+    // The shade has its own slider, so keep the wheel on hue only.
     lv_colorwheel_set_mode_fixed(ui_ColorWheel, true);
     lv_obj_add_event_cb(ui_ColorWheel, color_wheel_event, LV_EVENT_VALUE_CHANGED, NULL);
-
-    ui_BrightnessSlider = lv_slider_create(ui_ColorPanel);
-    lv_obj_set_width(ui_BrightnessSlider, 200);
-    lv_obj_align(ui_BrightnessSlider, LV_ALIGN_TOP_MID, 0, 190);
-    lv_obj_set_style_bg_color(ui_BrightnessSlider, lv_color_hex(color), LV_STATE_DEFAULT);
-
+    lv_obj_t * shadeLabel = lv_label_create(page);
+    lv_label_set_text(shadeLabel, "Button colour\nShade");
+    lv_obj_set_pos(shadeLabel, 150, 20);
     // Lower bound keeps the buttons from turning fully black.
-    lv_slider_set_range(ui_BrightnessSlider, 10, 100);
-    lv_obj_add_event_cb(ui_BrightnessSlider, brightness_slider_event, LV_EVENT_VALUE_CHANGED, ui_ColorWheel);
+    ui_ShadeSlider = settings_slider(page, 155, 90, 150, 10, 100, shade_slider_event, LV_EVENT_VALUE_CHANGED,
+                                     ui_ColorWheel);
+    ui_BacklightLabel = settings_label(page, "", 165);
+    ui_BacklightSlider = settings_slider(page, 10, 205, 290, BACKLIGHT_MIN_PERCENT, 100, backlight_slider_event,
+                                         LV_EVENT_VALUE_CHANGED, NULL);
 
-    ui_ColorSave = lv_btn_create(ui_ColorPanel);
-    lv_obj_set_size(ui_ColorSave, 100, 40);
-    lv_obj_align(ui_ColorSave, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_bg_color(ui_ColorSave, lv_color_hex(color), LV_STATE_DEFAULT);
-    lv_obj_add_event_cb(ui_ColorSave, color_close_event, LV_EVENT_CLICKED, NULL);
+    // Sound: volume and beep tone.
+    page = ui_SettingsPages[SETTINGS_TAB_SOUND] = settings_page();
+    ui_VolumeLabel = settings_label(page, "", 10);
+    ui_VolumeSlider = settings_slider(page, 10, 50, 290, 0, 100, volume_slider_event, LV_EVENT_ALL, NULL);
+    ui_ToneLabel = settings_label(page, "", 120);
+    ui_ToneSlider = settings_slider(page, 10, 160, 290, BEEP_FREQ_MIN_HZ / TONE_STEP_HZ,
+                                    BEEP_FREQ_MAX_HZ / TONE_STEP_HZ, tone_slider_event, LV_EVENT_ALL, NULL);
+    lv_obj_t * hint = settings_label(page, "Release a slider to hear it.", 215);
+    lv_obj_set_style_text_color(hint, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
 
-    lv_obj_t * label = lv_label_create(ui_ColorSave);
-    lv_label_set_text(label, "Save");
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_center(label);
+    // Brew: the mode shown at boot, the modes the swipe goes through, and
+    // beside them the temperature units and decimals.
+    page = ui_SettingsPages[SETTINGS_TAB_MODES] = settings_page();
+    settings_label(page, "Default brewing mode", 0);
+    static const char * const bootNames[3] = { "Extract", "Power", "Profile" };
+    for(int i = 0; i < 3; i++) {
+        lv_obj_t * button = lv_btn_create(page);
+        lv_obj_set_size(button, 100, 44);
+        lv_obj_set_pos(button, i * 108, 30);
+        lv_obj_add_event_cb(button, boot_mode_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t * label = lv_label_create(button);
+        lv_label_set_text(label, bootNames[i]);
+        lv_obj_center(label);
+        ui_BootModeButtons[i] = button;
+    }
+    settings_label(page, "Modes shown (swipe)", 92);
+    for(int i = 0; i < 3; i++) {
+        lv_obj_t * button = lv_btn_create(page);
+        lv_obj_set_size(button, 196, 44);
+        lv_obj_set_pos(button, 0, 122 + i * 52);
+        lv_obj_add_event_cb(button, mode_toggle_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        ui_ModeLabels[i] = lv_label_create(button);
+        lv_obj_align(ui_ModeLabels[i], LV_ALIGN_LEFT_MID, 4, 0);
+        ui_ModeButtons[i] = button;
+    }
+    lv_obj_t * unitsLabel = lv_label_create(page);
+    lv_label_set_text(unitsLabel, "Units");
+    lv_obj_set_pos(unitsLabel, 210, 122);
+    ui_UnitsSwitch = lv_switch_create(page);
+    lv_obj_set_size(ui_UnitsSwitch, 60, 32);
+    lv_obj_set_pos(ui_UnitsSwitch, 210, 148);
+    lv_obj_add_event_cb(ui_UnitsSwitch, units_switch_event, LV_EVENT_VALUE_CHANGED, NULL);
+    ui_UnitsValue = lv_label_create(page);
+    lv_obj_set_pos(ui_UnitsValue, 278, 153);
+    lv_obj_t * decimalsLabel = lv_label_create(page);
+    lv_label_set_text(decimalsLabel, "Numbers");
+    lv_obj_set_pos(decimalsLabel, 210, 196);
+    ui_DecimalsSwitch = lv_switch_create(page);
+    lv_obj_set_size(ui_DecimalsSwitch, 60, 32);
+    lv_obj_set_pos(ui_DecimalsSwitch, 210, 222);
+    lv_obj_add_event_cb(ui_DecimalsSwitch, decimals_switch_event, LV_EVENT_VALUE_CHANGED, NULL);
+    ui_DecimalsValue = lv_label_create(page);
+    lv_obj_set_pos(ui_DecimalsValue, 278, 227);
+
+    // Info: the help pages (< > go through them, long text scrolls), then the
+    // board and its firmware.
+    page = ui_SettingsPages[SETTINGS_TAB_INFO] = settings_page();
+    ui_HelpTitle = lv_label_create(page);
+    lv_obj_set_width(ui_HelpTitle, 220);
+    lv_label_set_long_mode(ui_HelpTitle, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(ui_HelpTitle, 0, 6);
+    for(int step = -1; step <= 1; step += 2) {
+        lv_obj_t * nav = lv_btn_create(page);
+        lv_obj_set_size(nav, 44, 34);
+        lv_obj_align(nav, LV_ALIGN_TOP_RIGHT, step < 0 ? -50 : 0, 0);
+        lv_obj_set_style_bg_color(nav, lv_palette_main(LV_PALETTE_GREY), LV_STATE_DEFAULT);
+        lv_obj_add_event_cb(nav, help_button_event, LV_EVENT_CLICKED, (void *)(intptr_t)step);
+        lv_obj_t * label = lv_label_create(nav);
+        lv_label_set_text(label, step < 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
+        lv_obj_center(label);
+    }
+    // Scrolls when a page is longer than the box.
+    ui_HelpScroll = lv_obj_create(page);
+    lv_obj_remove_style_all(ui_HelpScroll);
+    lv_obj_set_size(ui_HelpScroll, 322, 182);
+    lv_obj_set_pos(ui_HelpScroll, 0, 42);
+    lv_obj_set_scroll_dir(ui_HelpScroll, LV_DIR_VER);
+    ui_HelpText = lv_label_create(ui_HelpScroll);
+    lv_obj_set_width(ui_HelpText, 312);
+    lv_label_set_long_mode(ui_HelpText, LV_LABEL_LONG_WRAP);
+    lv_obj_t * board = lv_label_create(page);
+    lv_obj_set_width(board, 322);
+    lv_label_set_long_mode(board, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(board, BOARD_LABEL "\nFirmware " FIRMWARE_VERSION);
+    lv_obj_set_style_text_color(board, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_align(board, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    help_show_page(0);
+
+    settingsTab = SETTINGS_TAB_SCREEN;
+    update_settings_tabs();
 }
 
-// Colour button: tap opens the colour panel, long press checks for a
+// Settings button: tap opens the settings panel, long press checks for a
 // firmware update (OTA). SHORT_CLICKED so a long press does not also open
 // the panel.
-static void color_open_event(lv_event_t * e)
+static void settings_open_event(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     if(code == LV_EVENT_LONG_PRESSED) {
@@ -291,15 +743,31 @@ static void color_open_event(lv_event_t * e)
     }
     if(code != LV_EVENT_SHORT_CLICKED) return;
     beep();
-    // Sync the controls with the current colour, then show the panel on top.
+    // Sync the controls with the current settings, then show the panel on top.
     lv_colorwheel_set_rgb(ui_ColorWheel, lv_color_hex(color));
-    lv_slider_set_value(ui_BrightnessSlider, lv_colorwheel_get_hsv(ui_ColorWheel).v, LV_ANIM_OFF);
+    lv_slider_set_value(ui_ShadeSlider, lv_colorwheel_get_hsv(ui_ColorWheel).v, LV_ANIM_OFF);
+    lv_slider_set_value(ui_BacklightSlider, backlightPercent, LV_ANIM_OFF);
+    lv_slider_set_value(ui_VolumeSlider, volumePercent, LV_ANIM_OFF);
+    lv_slider_set_value(ui_ToneSlider, toneHz / TONE_STEP_HZ, LV_ANIM_OFF);
+    show_backlight_label();
+    show_volume_label();
+    show_tone_label();
+    show_modes();
+    apply_button_color(lv_color_hex(color));
     colorBeforeEdit = color;
+    backlightBeforeEdit = backlightPercent;
+    volumeBeforeEdit = volumePercent;
+    toneBeforeEdit = toneHz;
+    bootPageBeforeEdit = bootPage;
+    modesBeforeEdit = modesShown;
+    fahrenheitBeforeEdit = useFahrenheit;
+    decimalsBeforeEdit = showDecimals;
+    show_units();
     // Backdrop over the screen, panel over the backdrop.
-    lv_obj_move_foreground(ui_ColorBackdrop);
-    lv_obj_move_foreground(ui_ColorPanel);
-    lv_obj_clear_flag(ui_ColorBackdrop, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(ui_ColorPanel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(ui_SettingsBackdrop);
+    lv_obj_move_foreground(ui_SettingsPanel);
+    lv_obj_clear_flag(ui_SettingsBackdrop, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(ui_SettingsPanel, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ---- Power page ------------------------------------------------------------
@@ -366,6 +834,682 @@ void ui_select_profile(int delta)
             return;
         }
     }
+}
+
+// ---- Profile list and saving on the screen ------------------------------------
+// Tapping the profile's letter or info line (profile page, moka OFF) opens a
+// list of the saved brews: tap one to select it; each has Save (the last brew
+// into that slot) and Delete. When an extraction ends, a box offers to save
+// it into a slot. Names are given in the settings page; saved here, a brew
+// is named after its highest target and duration ("106°C 4:30").
+#define DEGREE "\xC2\xB0"
+
+static lv_obj_t * ui_ProfileList;            // full-screen backdrop, top layer
+static lv_obj_t * ui_ProfileListStatus;
+static lv_obj_t * ui_ProfileCards[PROFILE_SLOTS];
+static lv_obj_t * ui_ProfileCardName[PROFILE_SLOTS];
+static lv_obj_t * ui_ProfileCardInfo[PROFILE_SLOTS];
+static lv_obj_t * ui_ProfileCardSave[PROFILE_SLOTS];
+static lv_obj_t * ui_ProfileCardDelete[PROFILE_SLOTS];
+static lv_obj_t * ui_ProfileCardAdjust[PROFILE_SLOTS];
+static lv_obj_t * ui_SaveBrewBox;            // offered when an extraction ends
+static lv_obj_t * ui_SaveBrewText;
+static lv_obj_t * ui_SaveBrewSlots[PROFILE_SLOTS];
+static lv_obj_t * ui_SaveBrewSlotLabels[PROFILE_SLOTS];
+static int profileActionSlot = -1;           // slot of the pending confirmation
+static char profileConfirmText[160];
+
+static void refresh_profile_list(void);
+static void refresh_save_brew_box(void);
+
+// Whole degrees in the screen's unit, e.g. "106°".
+static void format_degrees(char * out, size_t size, float celsius)
+{
+    if(isnan(celsius)) snprintf(out, size, "--");
+    else snprintf(out, size, "%d" DEGREE, (int)lroundf(useFahrenheit ? celsius * 9 / 5 + 32 : celsius));
+}
+
+// Name for the last brew: "106°C 4:30" / "Manual 80% 4:30". False when there
+// is no finished brew.
+static bool last_brew_name(char * out, size_t size)
+{
+    int mode, seconds;
+    float peak;
+    bool fromProfile;
+    if(!brewHistoryLastBrew(&mode, &seconds, &peak, &fromProfile)) return false;
+    if(mode == 3) snprintf(out, size, "Manual %d%% %d:%02d", ui_get_power_percent(), seconds / 60, seconds % 60);
+    else {
+        char degrees[16];
+        format_degrees(degrees, sizeof(degrees), peak);
+        snprintf(out, size, "%s%s %d:%02d", degrees, useFahrenheit ? "F" : "C", seconds / 60, seconds % 60);
+    }
+    return true;
+}
+
+static void close_profile_list(void)
+{
+    if(ui_ProfileList) lv_obj_add_flag(ui_ProfileList, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void close_save_brew_box(void)
+{
+    if(ui_SaveBrewBox) lv_obj_add_flag(ui_SaveBrewBox, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Saves the last brew into profileActionSlot (asked before replacing one).
+static void save_last_brew_confirmed(void)
+{
+    char name[BREW_NAME_SIZE];
+    int slot = profileActionSlot;
+    if(slot < 0 || !last_brew_name(name, sizeof(name))) return;
+    BrewSlotResult result = brewHistorySaveSlot('A' + slot, name);
+    if(result == BREW_SLOT_SAVED) {
+        beep();
+        selectedProfile = slot;
+        close_save_brew_box();
+        if(ui_ProfileListStatus) lv_label_set_text_fmt(ui_ProfileListStatus, "Saved to %c", 'A' + slot);
+    }
+    else {
+        beepDouble();
+        const char * why = result == BREW_SLOT_NOT_OFF ? "switch OFF first" :
+                           result == BREW_SLOT_EMPTY ? "no finished brew" : "could not write";
+        if(ui_ProfileListStatus) lv_label_set_text_fmt(ui_ProfileListStatus, "Not saved: %s", why);
+        if(ui_SaveBrewText) lv_label_set_text_fmt(ui_SaveBrewText, "Not saved: %s", why);
+    }
+    refresh_profile_list();
+    refresh_save_brew_box();
+}
+
+static void save_last_brew_to(int slot)
+{
+    char name[BREW_NAME_SIZE];
+    if(!last_brew_name(name, sizeof(name))) { beepDouble(); return; }
+    profileActionSlot = slot;
+    if(!brewSlotPresent(slot)) {
+        save_last_brew_confirmed();
+        return;
+    }
+    const char * old = brewSlotName(slot);
+    snprintf(profileConfirmText, sizeof(profileConfirmText), "Replace profile %c%s%s%s with the last brew (%s)?",
+             'A' + slot, old[0] ? " (" : "", old, old[0] ? ")" : "", name);
+    ui_confirm(profileConfirmText, "Replace", true, save_last_brew_confirmed);
+}
+
+static void delete_profile_confirmed(void)
+{
+    int slot = profileActionSlot;
+    if(slot < 0) return;
+    if(brewHistoryDeleteSlot('A' + slot) == BREW_SLOT_SAVED) {
+        beep();
+        if(ui_ProfileListStatus) lv_label_set_text_fmt(ui_ProfileListStatus, "Deleted %c", 'A' + slot);
+    }
+    else beepDouble();
+    refresh_profile_list();
+}
+
+static void profile_card_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int slot = (int)(intptr_t)lv_event_get_user_data(e);
+    if(!brewSlotPresent(slot)) { beepDouble(); return; }
+    beep();
+    selectedProfile = slot;
+    close_profile_list();
+}
+
+static void profile_save_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    save_last_brew_to((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void profile_adjust_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    ui_open_profile_adjust((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void profile_delete_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    int slot = (int)(intptr_t)lv_event_get_user_data(e);
+    profileActionSlot = slot;
+    const char * name = brewSlotName(slot);
+    snprintf(profileConfirmText, sizeof(profileConfirmText), "Delete profile %c%s%s%s?", 'A' + slot,
+             name[0] ? " (" : "", name, name[0] ? ")" : "");
+    ui_confirm(profileConfirmText, "Delete", true, delete_profile_confirmed);
+}
+
+static void profile_list_close_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    // Only taps on the backdrop itself or the close button, not inside the panel.
+    if(lv_event_get_target(e) != lv_event_get_current_target(e)) return;
+    beep();
+    close_profile_list();
+}
+
+// One card's texts: name (or "No name" / "Empty"), then duration and the
+// temperatures it would use today (preheat > highest target), or the power.
+static void refresh_profile_list(void)
+{
+    if(ui_ProfileList == NULL) return;
+    char lastName[BREW_NAME_SIZE];
+    bool canSave = getMokaStatus() == 0 && last_brew_name(lastName, sizeof(lastName));
+    int selected = ui_get_selected_profile();
+    for(int i = 0; i < PROFILE_SLOTS; i++) {
+        bool present = brewSlotPresent(i);
+        const char * name = brewSlotName(i);
+        lv_label_set_text_fmt(ui_ProfileCardName[i], "%s", !present ? "Empty" : (name[0] ? name : "No name"));
+        if(!present) lv_label_set_text(ui_ProfileCardInfo[i], "");
+        else {
+            int seconds = brewSlotSeconds(i);
+            if(brewSlotMode(i) == 3) {
+                lv_label_set_text_fmt(ui_ProfileCardInfo[i], "%d:%02d  manual %d%%", seconds / 60, seconds % 60, brewSlotPower(i));
+            }
+            else {
+                char preheat[16], peak[16];
+                format_degrees(preheat, sizeof(preheat), brewSlotPreheat(i));
+                format_degrees(peak, sizeof(peak), brewSlotPeakTarget(i));
+                lv_label_set_text_fmt(ui_ProfileCardInfo[i], "%d:%02d  %s " LV_SYMBOL_RIGHT " %s", seconds / 60,
+                                      seconds % 60, preheat, peak);
+            }
+        }
+        lv_obj_set_style_border_color(ui_ProfileCards[i], i == selected ? lv_color_hex(color) : lv_palette_main(LV_PALETTE_GREY),
+                                      LV_PART_MAIN);
+        lv_obj_set_style_border_width(ui_ProfileCards[i], i == selected ? 4 : 1, LV_PART_MAIN);
+        if(present) lv_obj_clear_flag(ui_ProfileCardDelete[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(ui_ProfileCardDelete[i], LV_OBJ_FLAG_HIDDEN);
+        // Adjustments are for extractions (manual power has no targets).
+        if(present && brewSlotMode(i) == 2) lv_obj_clear_flag(ui_ProfileCardAdjust[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(ui_ProfileCardAdjust[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(ui_ProfileCardAdjust[i], lv_color_hex(color), LV_PART_MAIN);
+        if(canSave) lv_obj_clear_state(ui_ProfileCardSave[i], LV_STATE_DISABLED);
+        else lv_obj_add_state(ui_ProfileCardSave[i], LV_STATE_DISABLED);
+        lv_obj_set_style_bg_color(ui_ProfileCardSave[i], lv_color_hex(color), LV_PART_MAIN);
+    }
+}
+
+static lv_obj_t * card_button(lv_obj_t * parent, const char * symbol, lv_coord_t x, lv_event_cb_t cb, int slot)
+{
+    lv_obj_t * button = lv_btn_create(parent);
+    lv_obj_set_size(button, 54, 50);
+    lv_obj_align(button, LV_ALIGN_RIGHT_MID, x, 0);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
+    lv_obj_t * label = lv_label_create(button);
+    lv_label_set_text(label, symbol);
+    lv_obj_center(label);
+    return button;
+}
+
+static void create_profile_list(void)
+{
+    ui_ProfileList = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(ui_ProfileList);
+    lv_obj_set_size(ui_ProfileList, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(ui_ProfileList, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_ProfileList, LV_OPA_40, LV_PART_MAIN);
+    lv_obj_add_flag(ui_ProfileList, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui_ProfileList, profile_list_close_event, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t * panel = lv_obj_create(ui_ProfileList);
+    lv_obj_set_size(panel, 464, 308);
+    lv_obj_center(panel);
+    lv_obj_set_style_pad_all(panel, 8, LV_PART_MAIN);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * title = lv_label_create(panel);
+    lv_label_set_text(title, "Profiles");
+    lv_obj_set_pos(title, 0, 8);
+    ui_ProfileListStatus = lv_label_create(panel);
+    lv_label_set_text(ui_ProfileListStatus, "");
+    lv_obj_set_style_text_color(ui_ProfileListStatus, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_set_pos(ui_ProfileListStatus, 100, 8);
+    lv_obj_t * close = lv_btn_create(panel);
+    lv_obj_set_size(close, 54, 36);
+    lv_obj_align(close, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_set_style_bg_color(close, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_add_event_cb(close, profile_list_close_event, LV_EVENT_CLICKED, NULL);
+    lv_obj_t * closeLabel = lv_label_create(close);
+    lv_label_set_text(closeLabel, LV_SYMBOL_CLOSE);
+    lv_obj_center(closeLabel);
+
+    for(int i = 0; i < PROFILE_SLOTS; i++) {
+        lv_obj_t * card = lv_obj_create(panel);
+        lv_obj_set_size(card, 448, 78);
+        lv_obj_set_pos(card, 0, 44 + i * 84);
+        lv_obj_set_style_pad_all(card, 6, LV_PART_MAIN);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(card, profile_card_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        ui_ProfileCards[i] = card;
+
+        lv_obj_t * letter = lv_label_create(card);
+        lv_label_set_text_fmt(letter, "%c", 'A' + i);
+        lv_obj_set_style_text_font(letter, &lv_font_montserrat_48, LV_PART_MAIN);
+        lv_obj_align(letter, LV_ALIGN_LEFT_MID, 0, 0);
+        ui_ProfileCardName[i] = lv_label_create(card);
+        lv_obj_set_width(ui_ProfileCardName[i], 196);
+        lv_label_set_long_mode(ui_ProfileCardName[i], LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(ui_ProfileCardName[i], 50, 2);
+        ui_ProfileCardInfo[i] = lv_label_create(card);
+        lv_obj_set_width(ui_ProfileCardInfo[i], 196);
+        lv_label_set_long_mode(ui_ProfileCardInfo[i], LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_color(ui_ProfileCardInfo[i], lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+        lv_obj_set_pos(ui_ProfileCardInfo[i], 50, 34);
+        ui_ProfileCardAdjust[i] = card_button(card, LV_SYMBOL_EDIT, -120, profile_adjust_event, i);
+        ui_ProfileCardSave[i] = card_button(card, LV_SYMBOL_SAVE, -60, profile_save_event, i);
+        ui_ProfileCardDelete[i] = card_button(card, LV_SYMBOL_TRASH, 0, profile_delete_event, i);
+        lv_obj_set_style_bg_color(ui_ProfileCardDelete[i], lv_color_hex(0xd32f2f), LV_PART_MAIN);
+    }
+}
+
+// Profile page, moka OFF: the list (tap on the profile's letter or info).
+void ui_open_profile_list(void)
+{
+    if(getMokaStatus() != 0) { beepDouble(); return; }
+    beep();
+    if(ui_ProfileList == NULL) create_profile_list();
+    lv_label_set_text(ui_ProfileListStatus, "");
+    refresh_profile_list();
+    lv_obj_move_foreground(ui_ProfileList);
+    lv_obj_clear_flag(ui_ProfileList, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Tap: the list; long press: adjust the selected profile.
+static void profile_label_event(lv_event_t * e)
+{
+    if(currentPage != PAGE_PROFILE) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_SHORT_CLICKED) ui_open_profile_list();
+    else if(code == LV_EVENT_LONG_PRESSED) ui_open_profile_adjust(ui_get_selected_profile());
+}
+
+// ---- "Save this brew as a profile?" -------------------------------------------
+
+static void refresh_save_brew_box(void)
+{
+    if(ui_SaveBrewBox == NULL) return;
+    for(int i = 0; i < PROFILE_SLOTS; i++) {
+        const char * name = brewSlotName(i);
+        lv_label_set_text_fmt(ui_SaveBrewSlotLabels[i], "%c\n%s", 'A' + i,
+                              !brewSlotPresent(i) ? "empty" : (name[0] ? name : "no name"));
+        lv_obj_set_style_bg_color(ui_SaveBrewSlots[i], lv_color_hex(color), LV_PART_MAIN);
+    }
+}
+
+static void save_brew_slot_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    save_last_brew_to((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void save_brew_cancel_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    close_save_brew_box();
+}
+
+void ui_offer_brew_save(void)
+{
+    char name[BREW_NAME_SIZE];
+    if(!last_brew_name(name, sizeof(name))) return;
+    if(ui_SaveBrewBox == NULL) {
+        ui_SaveBrewBox = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(ui_SaveBrewBox, 440, 250);
+        lv_obj_center(ui_SaveBrewBox);
+        lv_obj_clear_flag(ui_SaveBrewBox, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_bg_color(ui_SaveBrewBox, lv_color_hex(0x202020), LV_PART_MAIN);
+        lv_obj_set_style_border_color(ui_SaveBrewBox, lv_color_hex(0xeb9039), LV_PART_MAIN);
+        lv_obj_set_style_border_width(ui_SaveBrewBox, 3, LV_PART_MAIN);
+        ui_SaveBrewText = lv_label_create(ui_SaveBrewBox);
+        lv_obj_set_width(ui_SaveBrewText, 400);
+        lv_label_set_long_mode(ui_SaveBrewText, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_color(ui_SaveBrewText, lv_color_white(), LV_PART_MAIN);
+        lv_obj_align(ui_SaveBrewText, LV_ALIGN_TOP_LEFT, 0, 0);
+        for(int i = 0; i < PROFILE_SLOTS; i++) {
+            lv_obj_t * button = lv_btn_create(ui_SaveBrewBox);
+            lv_obj_set_size(button, 128, 74);
+            lv_obj_align(button, LV_ALIGN_LEFT_MID, i * 136, 12);
+            lv_obj_add_event_cb(button, save_brew_slot_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            ui_SaveBrewSlotLabels[i] = lv_label_create(button);
+            lv_obj_set_width(ui_SaveBrewSlotLabels[i], 116);
+            lv_label_set_long_mode(ui_SaveBrewSlotLabels[i], LV_LABEL_LONG_DOT);
+            lv_obj_set_style_text_align(ui_SaveBrewSlotLabels[i], LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+            lv_obj_center(ui_SaveBrewSlotLabels[i]);
+            ui_SaveBrewSlots[i] = button;
+        }
+        lv_obj_t * cancel = lv_btn_create(ui_SaveBrewBox);
+        lv_obj_set_size(cancel, 140, 44);
+        lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_obj_set_style_bg_color(cancel, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+        lv_obj_add_event_cb(cancel, save_brew_cancel_event, LV_EVENT_CLICKED, NULL);
+        lv_obj_t * cancelLabel = lv_label_create(cancel);
+        lv_label_set_text(cancelLabel, "Not now");
+        lv_obj_center(cancelLabel);
+    }
+    lv_label_set_text_fmt(ui_SaveBrewText, "Save this brew (%s) as a profile?", name);
+    refresh_save_brew_box();
+    lv_obj_move_foreground(ui_SaveBrewBox);
+    lv_obj_clear_flag(ui_SaveBrewBox, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ---- Profile graph (profile page) ----------------------------------------------
+// Where the pressure is on the other pages: the selected profile's curve as it
+// would be replayed today (target, accent colour) over the temperatures it
+// was brewed with (grey). While it replays: the temperature now (white), a
+// marker at the elapsed time and a progress bar under it.
+#define GRAPH_W 230
+#define GRAPH_H 70
+#define GRAPH_REFRESH_MS 10000   // targets follow the ambient pressure
+
+static lv_obj_t * ui_ProfileGraph;
+static lv_obj_t * ui_GraphTarget;
+static lv_obj_t * ui_GraphTemp;
+static lv_obj_t * ui_GraphLive;
+static lv_obj_t * ui_GraphMarker;
+static lv_obj_t * ui_GraphAdjust;
+static lv_obj_t * ui_ProfileBar;
+static lv_point_t graphTargetPoints[BREW_CURVE_POINTS];
+static lv_point_t graphTempPoints[BREW_CURVE_POINTS];
+static lv_point_t graphLivePoints[BREW_CURVE_POINTS];
+static lv_point_t graphMarkerPoints[2];
+static float graphLive[BREW_CURVE_POINTS];
+static float graphMin = 0, graphMax = 1;
+static int graphProfile = -1;
+static uint32_t graphDrawnMs = 0;
+static int graphLastPoint = -1;
+static float graphOffset = 0;
+
+static lv_coord_t graph_y(float celsius)
+{
+    float y = (graphMax - celsius) * (GRAPH_H - 1) / (graphMax - graphMin);
+    if(y < 0) y = 0;
+    if(y > GRAPH_H - 1) y = GRAPH_H - 1;
+    return (lv_coord_t)y;
+}
+
+// Points of a series, gaps (NAN) bridged with the nearest value.
+static void graph_points(lv_point_t * points, const float * values, int count)
+{
+    float last = NAN;
+    for(int k = 0; k < count && isnan(last); k++) last = values[k];
+    for(int k = 0; k < count; k++) {
+        if(!isnan(values[k])) last = values[k];
+        points[k].x = (lv_coord_t)(k * (GRAPH_W - 1) / (BREW_CURVE_POINTS - 1));
+        points[k].y = isnan(last) ? GRAPH_H - 1 : graph_y(last);
+    }
+}
+
+static lv_obj_t * graph_line(lv_color_t c, lv_coord_t width)
+{
+    lv_obj_t * line = lv_line_create(ui_ProfileGraph);
+    lv_obj_set_style_line_color(line, c, LV_PART_MAIN);
+    lv_obj_set_style_line_width(line, width, LV_PART_MAIN);
+    lv_obj_set_style_line_rounded(line, true, LV_PART_MAIN);
+    lv_obj_set_pos(line, 0, 0);
+    return line;
+}
+
+static void create_profile_graph(void)
+{
+    ui_ProfileGraph = lv_obj_create(ui_Screen1);
+    lv_obj_remove_style_all(ui_ProfileGraph);
+    lv_obj_set_size(ui_ProfileGraph, GRAPH_W, GRAPH_H);
+    lv_obj_align(ui_ProfileGraph, LV_ALIGN_CENTER, -100, -69);
+    lv_obj_set_style_border_width(ui_ProfileGraph, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(ui_ProfileGraph, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_clear_flag(ui_ProfileGraph, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    ui_GraphTemp = graph_line(lv_palette_main(LV_PALETTE_GREY), 2);
+    ui_GraphTarget = graph_line(lv_color_hex(color), 3);
+    ui_GraphLive = graph_line(lv_color_white(), 2);
+    ui_GraphMarker = graph_line(lv_palette_main(LV_PALETTE_RED), 2);
+    ui_GraphAdjust = lv_label_create(ui_ProfileGraph);
+    lv_obj_set_style_text_color(ui_GraphAdjust, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(ui_GraphAdjust, LV_ALIGN_TOP_LEFT, 3, 1);
+    ui_ProfileBar = lv_bar_create(ui_Screen1);
+    lv_obj_set_size(ui_ProfileBar, GRAPH_W, 6);
+    lv_obj_align(ui_ProfileBar, LV_ALIGN_CENTER, -100, -29);
+    lv_bar_set_range(ui_ProfileBar, 0, 1000);
+    lv_obj_add_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Draws the profile's curve (scale from its targets and temperatures).
+static void draw_profile_curve(int profile)
+{
+    static float targets[BREW_CURVE_POINTS], temps[BREW_CURVE_POINTS];
+    int count = brewSlotCurve(profile, targets, temps);
+    graphMin = 1000;
+    graphMax = -1000;
+    for(int k = 0; k < count; k++) {
+        float values[2] = { targets[k], temps[k] };
+        for(int v = 0; v < 2; v++) {
+            if(isnan(values[v])) continue;
+            if(values[v] < graphMin) graphMin = values[v];
+            if(values[v] > graphMax) graphMax = values[v];
+        }
+    }
+    if(graphMin > graphMax) { graphMin = 20; graphMax = 110; }
+    // At least 4 C tall, with 1 C of space above and below.
+    if(graphMax - graphMin < 4) {
+        float mid = (graphMax + graphMin) / 2;
+        graphMin = mid - 2;
+        graphMax = mid + 2;
+    }
+    graphMin -= 1;
+    graphMax += 1;
+    graph_points(graphTempPoints, temps, count);
+    lv_line_set_points(ui_GraphTemp, graphTempPoints, count);
+    bool hasTargets = false;
+    for(int k = 0; k < count; k++) if(!isnan(targets[k])) hasTargets = true;
+    if(hasTargets) {
+        graph_points(graphTargetPoints, targets, count);
+        lv_line_set_points(ui_GraphTarget, graphTargetPoints, count);
+        lv_obj_clear_flag(ui_GraphTarget, LV_OBJ_FLAG_HIDDEN);
+    }
+    else lv_obj_add_flag(ui_GraphTarget, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_line_color(ui_GraphTarget, lv_color_hex(color), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ui_ProfileBar, lv_color_hex(color), LV_PART_INDICATOR);
+
+    // The adjustment the next replay uses, "*" when for this brew only.
+    float offset = brewSlotOffset(profile);
+    int power = brewSlotHeaterPower(profile);
+    char text[32] = "";
+    if(offset != 0 || power > 0) {
+        size_t n = 0;
+        if(offset != 0) n += snprintf(text + n, sizeof(text) - n, "%+.1f" DEGREE, useFahrenheit ? offset * 9 / 5 : offset);
+        if(power > 0) n += snprintf(text + n, sizeof(text) - n, "%s%d%%", n ? "  " : "", power);
+        if(brewSlotAdjustOnce(profile)) snprintf(text + n, sizeof(text) - n, " *");
+    }
+    lv_label_set_text(ui_GraphAdjust, text);
+    graphOffset = offset + power * 1000;   // any change redraws
+}
+
+void ui_update_profile_graph(int profile, int elapsed, float temperature)
+{
+    if(ui_ProfileGraph == NULL) return;
+    bool show = currentPage == PAGE_PROFILE && profile >= 0;
+    if(!show) {
+        lv_obj_add_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
+        graphProfile = -1;
+        return;
+    }
+    lv_obj_clear_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
+    float adjust = brewSlotOffset(profile) + brewSlotHeaterPower(profile) * 1000;
+    if(profile != graphProfile || adjust != graphOffset || lv_tick_get() - graphDrawnMs > GRAPH_REFRESH_MS) {
+        if(profile != graphProfile) graphLastPoint = -1;
+        draw_profile_curve(profile);
+        graphProfile = profile;
+        graphDrawnMs = lv_tick_get();
+    }
+    int seconds = brewSlotSeconds(profile);
+    if(elapsed < 0 || seconds <= 0) {
+        lv_obj_add_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui_GraphMarker, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui_GraphLive, LV_OBJ_FLAG_HIDDEN);
+        graphLastPoint = -1;
+        return;
+    }
+    if(elapsed > seconds) elapsed = seconds;
+    // Replaying: progress, marker and the temperature so far.
+    lv_obj_clear_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
+    lv_bar_set_value(ui_ProfileBar, elapsed * 1000 / seconds, LV_ANIM_OFF);
+    lv_coord_t x = (lv_coord_t)(elapsed * (GRAPH_W - 1) / seconds);
+    graphMarkerPoints[0].x = graphMarkerPoints[1].x = x;
+    graphMarkerPoints[0].y = 0;
+    graphMarkerPoints[1].y = GRAPH_H - 1;
+    lv_line_set_points(ui_GraphMarker, graphMarkerPoints, 2);
+    lv_obj_clear_flag(ui_GraphMarker, LV_OBJ_FLAG_HIDDEN);
+    int point = elapsed * (BREW_CURVE_POINTS - 1) / seconds;
+    if(point < graphLastPoint || graphLastPoint < 0) {
+        for(int k = 0; k < BREW_CURVE_POINTS; k++) graphLive[k] = NAN;
+    }
+    if(!isnan(temperature) && temperature > -50) graphLive[point] = temperature;
+    if(point != graphLastPoint) {
+        graph_points(graphLivePoints, graphLive, point + 1);
+        lv_line_set_points(ui_GraphLive, graphLivePoints, point + 1);
+        graphLastPoint = point;
+    }
+    lv_obj_clear_flag(ui_GraphLive, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ---- Adjust a profile ------------------------------------------------------------
+// Temperature offset (every target and the preheat) and heater power, for the
+// next brew only or saved with the profile.
+#define ADJUST_STEP_DECI 5     // 0.5 C
+#define ADJUST_POWER_STEP 5
+
+static lv_obj_t * ui_AdjustBox;
+static lv_obj_t * ui_AdjustTitle;
+static lv_obj_t * ui_AdjustOffsetLabel;
+static lv_obj_t * ui_AdjustPowerLabel;
+static int adjustSlot = -1;
+static int adjustOffsetDeci = 0;
+static int adjustPower = 100;
+
+// The heater power a profile was brewed with (100 when not recorded).
+static int recorded_power(int slot)
+{
+    int power = brewSlotPower(slot);
+    return power > 0 ? power : 100;
+}
+
+static void show_adjust(void)
+{
+    float offset = adjustOffsetDeci / 10.0f;
+    lv_label_set_text_fmt(ui_AdjustOffsetLabel, "Temperature  %+.1f" DEGREE, useFahrenheit ? offset * 9 / 5 : offset);
+    lv_label_set_text_fmt(ui_AdjustPowerLabel, "Heater power  %d%%%s", adjustPower,
+                          adjustPower == recorded_power(adjustSlot) ? " (as brewed)" : "");
+}
+
+static void adjust_step_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int step = (int)(intptr_t)lv_event_get_user_data(e);   // +-1 offset, +-2 power
+    beep();
+    if(step == 1 || step == -1) {
+        adjustOffsetDeci += step * ADJUST_STEP_DECI;
+        if(adjustOffsetDeci > 50) adjustOffsetDeci = 50;
+        if(adjustOffsetDeci < -50) adjustOffsetDeci = -50;
+    }
+    else {
+        adjustPower += (step > 0 ? 1 : -1) * ADJUST_POWER_STEP;
+        if(adjustPower > 100) adjustPower = 100;
+        if(adjustPower < 50) adjustPower = 50;
+    }
+    show_adjust();
+}
+
+static void adjust_close(void)
+{
+    if(ui_AdjustBox) lv_obj_add_flag(ui_AdjustBox, LV_OBJ_FLAG_HIDDEN);
+    graphDrawnMs = 0;
+    refresh_profile_list();
+}
+
+// 0 = as brewed.
+static int adjust_power_value(void)
+{
+    return adjustPower == recorded_power(adjustSlot) ? 0 : adjustPower;
+}
+
+static void adjust_action_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int action = (int)(intptr_t)lv_event_get_user_data(e);
+    if(action == 0) {   // Reset
+        beep();
+        adjustOffsetDeci = 0;
+        adjustPower = recorded_power(adjustSlot);
+        show_adjust();
+        return;
+    }
+    if(action == 1) {   // This brew only
+        beep();
+        brewProfileAdjustOnce(adjustSlot, adjustOffsetDeci / 10.0f, adjust_power_value());
+    }
+    else if(action == 2) {   // Save with the profile
+        if(brewHistoryAdjustSlot('A' + adjustSlot, adjustOffsetDeci / 10.0f, adjust_power_value()) == BREW_SLOT_SAVED) beep();
+        else { beepDouble(); return; }
+    }
+    else beep();         // Cancel
+    adjust_close();
+}
+
+static lv_obj_t * adjust_button(const char * text, lv_coord_t w, lv_align_t align, lv_coord_t x, lv_coord_t y,
+                                lv_event_cb_t cb, int data, bool accent)
+{
+    lv_obj_t * button = lv_btn_create(ui_AdjustBox);
+    lv_obj_set_size(button, w, 46);
+    lv_obj_align(button, align, x, y);
+    lv_obj_set_style_bg_color(button, accent ? lv_color_hex(color) : lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, (void *)(intptr_t)data);
+    lv_obj_t * label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    return button;
+}
+
+void ui_open_profile_adjust(int slot)
+{
+    if(getMokaStatus() != 0 || !brewSlotPresent(slot) || brewSlotMode(slot) != 2) { beepDouble(); return; }
+    beep();
+    if(ui_AdjustBox == NULL) {
+        ui_AdjustBox = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(ui_AdjustBox, 440, 290);
+        lv_obj_center(ui_AdjustBox);
+        lv_obj_clear_flag(ui_AdjustBox, LV_OBJ_FLAG_SCROLLABLE);
+        ui_AdjustTitle = lv_label_create(ui_AdjustBox);
+        lv_obj_set_width(ui_AdjustTitle, 400);
+        lv_label_set_long_mode(ui_AdjustTitle, LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(ui_AdjustTitle, 0, 0);
+        ui_AdjustOffsetLabel = lv_label_create(ui_AdjustBox);
+        lv_obj_set_pos(ui_AdjustOffsetLabel, 0, 50);
+        adjust_button(LV_SYMBOL_MINUS, 54, LV_ALIGN_TOP_RIGHT, -60, 38, adjust_step_event, -1, true);
+        adjust_button(LV_SYMBOL_PLUS, 54, LV_ALIGN_TOP_RIGHT, 0, 38, adjust_step_event, 1, true);
+        ui_AdjustPowerLabel = lv_label_create(ui_AdjustBox);
+        lv_obj_set_pos(ui_AdjustPowerLabel, 0, 112);
+        adjust_button(LV_SYMBOL_MINUS, 54, LV_ALIGN_TOP_RIGHT, -60, 100, adjust_step_event, -2, true);
+        adjust_button(LV_SYMBOL_PLUS, 54, LV_ALIGN_TOP_RIGHT, 0, 100, adjust_step_event, 2, true);
+        adjust_button("Reset", 96, LV_ALIGN_BOTTOM_LEFT, 0, -56, adjust_action_event, 0, false);
+        adjust_button("Cancel", 96, LV_ALIGN_BOTTOM_RIGHT, 0, -56, adjust_action_event, 3, false);
+        adjust_button("This brew", 196, LV_ALIGN_BOTTOM_LEFT, 0, 0, adjust_action_event, 1, true);
+        adjust_button("Save to profile", 196, LV_ALIGN_BOTTOM_RIGHT, 0, 0, adjust_action_event, 2, true);
+    }
+    adjustSlot = slot;
+    adjustOffsetDeci = (int)lroundf(brewSlotOffset(slot) * 10);
+    adjustPower = brewSlotHeaterPower(slot) > 0 ? brewSlotHeaterPower(slot) : recorded_power(slot);
+    const char * name = brewSlotName(slot);
+    lv_label_set_text_fmt(ui_AdjustTitle, "Adjust profile %c%s%s", 'A' + slot, name[0] ? ": " : "", name);
+    show_adjust();
+    lv_obj_move_foreground(ui_AdjustBox);
+    lv_obj_clear_flag(ui_AdjustBox, LV_OBJ_FLAG_HIDDEN);
 }
 
 int ui_get_power_percent(void)
@@ -442,7 +1586,7 @@ void ui_set_setup_box(const char * reason)
     lv_obj_clear_flag(ui_SetupBox, LV_OBJ_FLAG_HIDDEN);
 }
 
-// ---- Help ("?" button) ------------------------------------------------------------
+// ---- Help (settings panel, Info tab) ----------------------------------------------
 // One page per topic; < and > go through them. Text that does not fit scrolls.
 static const char * const HELP_TITLES[] = {
     "Pages and modes",
@@ -458,7 +1602,8 @@ static const char * const HELP_TEXTS[] = {
     "- Extraction: heats to a target temperature and brews.\n"
     "- Manual power: the heater runs at a fixed power.\n"
     "- Profiles: replays a saved brew (A, B, C).\n"
-    "Changing page switches the moka off.",
+    "Changing page switches the moka off. The settings (gear, Brew tab) "
+    "choose the default brewing mode and hide the modes you do not use.",
     // Buttons
     "Tap / long press:\n"
     "- OFF: switch off / save the target temperature.\n"
@@ -488,90 +1633,30 @@ static const char * const HELP_TEXTS[] = {
     "It learns how fast your moka heats.\n"
     "Tap the box on the screen to cancel either one.",
     // Settings and updates
-    "- Colour button (pencil): tap to change the colour / long press to check for "
-    "a firmware update.\n"
-    "- \xC2\xB0" "C / \xC2\xB0" "F: tap to switch units / long press to show or hide decimals.\n"
+    "- Settings (gear): tap for the button colour, backlight, volume, beep "
+    "tone, modes, \xC2\xB0" "C / \xC2\xB0" "F and decimals / long press to "
+    "check for a firmware update.\n"
     "- All the other settings are in the settings page: the app's Settings, "
     "or <address>/settings in a browser over WiFi.",
 };
 #define HELP_PAGES ((int)(sizeof(HELP_TEXTS) / sizeof(HELP_TEXTS[0])))
 
-static lv_obj_t * ui_HelpBox;
-static lv_obj_t * ui_HelpTitle;
-static lv_obj_t * ui_HelpText;
-static lv_obj_t * ui_HelpScroll;
 static int helpPage = 0;
 
 static void help_show_page(int page)
 {
     helpPage = (page + HELP_PAGES) % HELP_PAGES;
-    lv_label_set_text_fmt(ui_HelpTitle, "%s  (%d/%d)", HELP_TITLES[helpPage], helpPage + 1, HELP_PAGES);
+    lv_label_set_text_fmt(ui_HelpTitle, "%s  %d/%d", HELP_TITLES[helpPage], helpPage + 1, HELP_PAGES);
     lv_label_set_text(ui_HelpText, HELP_TEXTS[helpPage]);
     lv_obj_scroll_to_y(ui_HelpScroll, 0, LV_ANIM_OFF);
 }
 
+// < / > in the Info tab: user data -1 / +1.
 static void help_button_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     beep();
-    int step = (int)(intptr_t)lv_event_get_user_data(e);
-    if(step == 0) lv_obj_add_flag(ui_HelpBox, LV_OBJ_FLAG_HIDDEN);
-    else help_show_page(helpPage + step);
-}
-
-static void help_nav_button(const char * text, int step, lv_align_t align)
-{
-    lv_obj_t * button = lv_btn_create(ui_HelpBox);
-    lv_obj_set_size(button, 110, 45);
-    lv_obj_align(button, align, 0, 0);
-    lv_obj_set_style_bg_color(button, lv_color_hex(color), LV_PART_MAIN);
-    lv_obj_add_event_cb(button, help_button_event, LV_EVENT_CLICKED, (void *)(intptr_t)step);
-    lv_obj_t * label = lv_label_create(button);
-    lv_label_set_text(label, text);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_18, LV_PART_MAIN);
-    lv_obj_center(label);
-}
-
-static void help_open(void)
-{
-    if(ui_HelpBox == NULL) {
-        ui_HelpBox = lv_obj_create(lv_layer_top());
-        lv_obj_set_size(ui_HelpBox, 470, 310);
-        lv_obj_center(ui_HelpBox);
-        lv_obj_clear_flag(ui_HelpBox, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_pad_all(ui_HelpBox, 8, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(ui_HelpBox, lv_color_hex(0x202020), LV_PART_MAIN);
-        lv_obj_set_style_border_color(ui_HelpBox, lv_color_hex(0xeb9039), LV_PART_MAIN);
-        lv_obj_set_style_border_width(ui_HelpBox, 3, LV_PART_MAIN);
-        ui_HelpTitle = lv_label_create(ui_HelpBox);
-        lv_obj_set_style_text_font(ui_HelpTitle, &lv_font_montserrat_18, LV_PART_MAIN);
-        lv_obj_set_style_text_color(ui_HelpTitle, lv_color_hex(0xeb9039), LV_PART_MAIN);
-        lv_obj_align(ui_HelpTitle, LV_ALIGN_TOP_LEFT, 0, 0);
-        // Scrolls when a page is longer than the box.
-        ui_HelpScroll = lv_obj_create(ui_HelpBox);
-        lv_obj_remove_style_all(ui_HelpScroll);
-        lv_obj_set_size(ui_HelpScroll, 448, 196);
-        lv_obj_align(ui_HelpScroll, LV_ALIGN_TOP_LEFT, 0, 28);
-        lv_obj_set_scroll_dir(ui_HelpScroll, LV_DIR_VER);
-        ui_HelpText = lv_label_create(ui_HelpScroll);
-        lv_obj_set_width(ui_HelpText, 440);
-        lv_label_set_long_mode(ui_HelpText, LV_LABEL_LONG_WRAP);
-        lv_obj_set_style_text_font(ui_HelpText, &lv_font_montserrat_18, LV_PART_MAIN);
-        lv_obj_set_style_text_color(ui_HelpText, lv_color_white(), LV_PART_MAIN);
-        help_nav_button(LV_SYMBOL_LEFT, -1, LV_ALIGN_BOTTOM_LEFT);
-        help_nav_button("Close", 0, LV_ALIGN_BOTTOM_MID);
-        help_nav_button(LV_SYMBOL_RIGHT, 1, LV_ALIGN_BOTTOM_RIGHT);
-    }
-    help_show_page(helpPage);
-    lv_obj_clear_flag(ui_HelpBox, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void help_open_event(lv_event_t * e)
-{
-    if(lv_event_get_code(e) == LV_EVENT_CLICKED) {
-        beep();
-        help_open();
-    }
+    help_show_page(helpPage + (int)(intptr_t)lv_event_get_user_data(e));
 }
 
 // ---- Confirmation box --------------------------------------------------------
@@ -626,6 +1711,8 @@ void ui_confirm(const char * text, const char * ok_text, bool danger, ui_action_
         confirm_button("Cancel", false, LV_ALIGN_BOTTOM_RIGHT, NULL);
     }
     confirmAction = on_ok;
+    // Above other boxes on the top layer (profile list, save box).
+    lv_obj_move_foreground(ui_ConfirmBox);
     lv_label_set_text(ui_ConfirmText, text);
     lv_label_set_text(ui_ConfirmOkLabel, ok_text);
     // Red for what cannot be undone (forgetting the WiFi).
@@ -766,28 +1853,66 @@ static lv_obj_t * page_screen(int page)
     return ui_Screen1;
 }
 
-// direction +1 = next page, -1 = previous one.
-static void switch_page(int direction, lv_scr_load_anim_t anim)
+// Moves the main screen's widgets onto the page's screen object and sets the
+// buttons of that page; the caller loads the screen.
+static void move_to_page(int page)
 {
-    lv_obj_t * from = lv_scr_act();
-    int page = ((currentPage + direction) % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
+    lv_obj_t * from = page_screen(currentPage);
     lv_obj_t * to = page_screen(page);
     // Moving child 0 each time keeps the original stacking order.
-    while(lv_obj_get_child_cnt(from) > 0) {
-        lv_obj_set_parent(lv_obj_get_child(from, 0), to);
+    if(from != to) {
+        while(lv_obj_get_child_cnt(from) > 0) {
+            lv_obj_set_parent(lv_obj_get_child(from, 0), to);
+        }
     }
     currentPage = page;
-    beep();
-    // Switching pages stops the moka, like pressing OFF, so a PID brew or a
-    // manual power run never continues on another page.
-    mokaSwitchOff(NULL);
     // PREHEAT only on the extract page.
     if(page != PAGE_EXTRACT) lv_obj_add_flag(ui_Button2, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(ui_Button2, LV_OBJ_FLAG_HIDDEN);
     // In its place on the profile page: target and mode.
     if(page != PAGE_PROFILE) lv_obj_add_flag(ui_ProfileStatus, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(ui_ProfileStatus, LV_OBJ_FLAG_HIDDEN);
-    lv_scr_load_anim(to, anim, PAGE_SLIDE_MS, 0, false);
+    // The profile graph takes the pressure's place (ui_update_profile_graph).
+    if(page == PAGE_PROFILE) lv_obj_add_flag(ui_CurrentPressure, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(ui_CurrentPressure, LV_OBJ_FLAG_HIDDEN);
+    // + / - change a value; on the profile page they go through the saved
+    // brews, so arrows.
+    lv_label_set_text(ui_Label6, page == PAGE_PROFILE ? LV_SYMBOL_UP : "+");
+    lv_label_set_text(ui_Label7, page == PAGE_PROFILE ? LV_SYMBOL_DOWN : "-");
+}
+
+// direction +1 = next page, -1 = previous one, skipping the modes hidden in
+// the settings. Nothing happens when only one mode is shown.
+static void switch_page(int direction, lv_scr_load_anim_t anim)
+{
+    int page = currentPage;
+    for(int step = 1; step < PAGE_COUNT; step++) {
+        int candidate = ((currentPage + direction * step) % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
+        if(modesShown & (1 << candidate)) { page = candidate; break; }
+    }
+    if(page == currentPage) return;
+    beep();
+    // Switching pages stops the moka, like pressing OFF, so a PID brew or a
+    // manual power run never continues on another page.
+    mokaSwitchOff(NULL);
+    move_to_page(page);
+    lv_scr_load_anim(page_screen(page), anim, PAGE_SLIDE_MS, 0, false);
+}
+
+// After the modes shown changed: off a page that is now hidden, to the boot
+// mode (which is always shown), stopping the moka as a swipe does.
+static void leave_hidden_page(void)
+{
+    if(modesShown & (1 << currentPage)) return;
+    mokaSwitchOff(NULL);
+    move_to_page(bootPage);
+    lv_scr_load_anim(page_screen(bootPage), LV_SCR_LOAD_ANIM_NONE, 0, 0, false);
+}
+
+lv_obj_t * ui_boot_screen(void)
+{
+    move_to_page(bootPage);
+    return page_screen(bootPage);
 }
 
 // ---- OTA popup ---------------------------------------------------------------
@@ -955,9 +2080,9 @@ static void screen_gesture_event(lv_event_t * e)
 {
     if(lv_event_get_code(e) != LV_EVENT_GESTURE) return;
     // Ignore while a slide is running (the target screen is not active yet)
-    // and while the colour panel is open (its slider/wheel are dragged).
+    // and while the settings panel is open (its sliders/wheel are dragged).
     if(lv_event_get_current_target(e) != lv_scr_act()) return;
-    if(!lv_obj_has_flag(ui_ColorPanel, LV_OBJ_FLAG_HIDDEN)) return;
+    if(!lv_obj_has_flag(ui_SettingsPanel, LV_OBJ_FLAG_HIDDEN)) return;
     // No page switching while a firmware update is shown.
     if(otaInProgress()) return;
 
@@ -1149,41 +2274,21 @@ void ui_Screen1_screen_init(void)
     lv_label_set_text(ui_CurrentIPLabel, NET_TEXT_BLUETOOTH);
     lv_obj_set_style_text_font(ui_CurrentIPLabel, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    ui_ButtonColor = lv_btn_create(ui_Screen1);
-    lv_obj_set_size(ui_ButtonColor, 50, 50);
-    lv_obj_align(ui_ButtonColor, LV_ALIGN_TOP_RIGHT, -5, 5);
-    lv_obj_clear_flag(ui_ButtonColor, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(ui_ButtonColor, lv_color_hex(color), LV_STATE_DEFAULT);
-    lv_obj_t * ui_LabelColor = lv_label_create(ui_ButtonColor);
-    lv_label_set_text(ui_LabelColor, LV_SYMBOL_EDIT);
-    lv_obj_set_style_text_font(ui_LabelColor, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_center(ui_LabelColor);
-    lv_obj_add_event_cb(ui_ButtonColor, color_open_event, LV_EVENT_ALL, NULL);
+    // Settings (gear): screen, sound, brew and info; long press: firmware
+    // update. The gear is a symbol of the built-in font (no image).
+    ui_ButtonSettings = lv_btn_create(ui_Screen1);
+    lv_obj_set_size(ui_ButtonSettings, 50, 50);
+    lv_obj_align(ui_ButtonSettings, LV_ALIGN_TOP_RIGHT, -5, 5);
+    lv_obj_clear_flag(ui_ButtonSettings, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(ui_ButtonSettings, lv_color_hex(color), LV_STATE_DEFAULT);
+    lv_obj_t * ui_LabelSettings = lv_label_create(ui_ButtonSettings);
+    lv_label_set_text(ui_LabelSettings, LV_SYMBOL_SETTINGS);
+    lv_obj_set_style_text_font(ui_LabelSettings, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_center(ui_LabelSettings);
+    lv_obj_add_event_cb(ui_ButtonSettings, settings_open_event, LV_EVENT_ALL, NULL);
 
-    ui_ButtonUnits = lv_btn_create(ui_Screen1);
-    lv_obj_set_size(ui_ButtonUnits, 50, 50);
-    lv_obj_align(ui_ButtonUnits, LV_ALIGN_TOP_RIGHT, -5, 60);
-    lv_obj_clear_flag(ui_ButtonUnits, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(ui_ButtonUnits, lv_color_hex(color), LV_STATE_DEFAULT);
-    ui_LabelUnits = lv_label_create(ui_ButtonUnits);
-    lv_label_set_text(ui_LabelUnits, useFahrenheit ? "°F" : "°C");
-    lv_obj_set_style_text_font(ui_LabelUnits, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_center(ui_LabelUnits);
-    lv_obj_add_event_cb(ui_ButtonUnits, units_button_event, LV_EVENT_ALL, NULL);
-
-    // Help, under the units button (see help_open).
-    ui_ButtonHelp = lv_btn_create(ui_Screen1);
-    lv_obj_set_size(ui_ButtonHelp, 50, 50);
-    lv_obj_align(ui_ButtonHelp, LV_ALIGN_TOP_RIGHT, -5, 115);
-    lv_obj_clear_flag(ui_ButtonHelp, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(ui_ButtonHelp, lv_color_hex(color), LV_STATE_DEFAULT);
-    lv_obj_t * ui_LabelHelp = lv_label_create(ui_ButtonHelp);
-    lv_label_set_text(ui_LabelHelp, "?");
-    lv_obj_set_style_text_font(ui_LabelHelp, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_center(ui_LabelHelp);
-    lv_obj_add_event_cb(ui_ButtonHelp, help_open_event, LV_EVENT_CLICKED, NULL);
-
-    create_color_panel();
+    create_settings_panel();
+    create_profile_graph();
     create_ota_popup();
     lv_timer_create(ota_popup_timer, OTA_POPUP_REFRESH_MS, NULL);
 
@@ -1196,6 +2301,13 @@ void ui_Screen1_screen_init(void)
     lv_obj_add_event_cb(ui_ScreenPower, screen_gesture_event, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(ui_ScreenProfile, screen_gesture_event, LV_EVENT_GESTURE, NULL);
     lv_timer_create(pending_settings_timer, 200, NULL);
+    // Profile page: tapping the profile's letter or info opens the list.
+    lv_obj_t * profileLabels[] = { ui_TargetTemp, ui_ExtraInfo };
+    for(size_t i = 0; i < sizeof(profileLabels) / sizeof(profileLabels[0]); i++) {
+        lv_obj_add_flag(profileLabels[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(profileLabels[i], 12);
+        lv_obj_add_event_cb(profileLabels[i], profile_label_event, LV_EVENT_ALL, NULL);
+    }
 
     lv_obj_add_event_cb(ui_Button1, ui_event_Button1, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_Button2, ui_event_Button2, LV_EVENT_ALL, NULL);

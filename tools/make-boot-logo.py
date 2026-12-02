@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-# Writes the boot logo into src/ui/ui_img_boot_logo.c (Logo_map and its descriptor)
+# Writes the boot logo into src/ui/ui_images.c (Logo_map and its descriptor)
 # as an LVGL 2-bit indexed image: four grey levels, drawn directly by LVGL
 # without an image decoder (LV_USE_PNG off saves ~16 KB of flash). The logo
 # (a light-on-transparent SVG, e.g. a white wordmark) is rendered WIDTH px
 # wide on black; the boot screen is black around it.
 #
 # Needs rsvg-convert (librsvg).
-# Usage: python3 tools/make-boot-logo.py logo.svg [src/ui/ui_img_boot_logo.c]
+# Usage: python3 tools/make-boot-logo.py logo.svg [src/ui/ui_images.c]
 
 import re
 import struct
@@ -92,7 +92,7 @@ def to_indexed_2bit(width, rows):
     return data
 
 
-def main(svg_path, source="src/ui/ui_img_boot_logo.c"):
+def main(svg_path, source="src/ui/ui_images.c"):
     width, height, rows = render(svg_path)
     data = to_indexed_2bit(width, rows)
     text = open(source, encoding="utf-8").read()
@@ -101,11 +101,16 @@ def main(svg_path, source="src/ui/ui_img_boot_logo.c"):
     end = text.index("};", start)
     body = ",\n".join("    " + ", ".join("0x%02x" % v for v in data[k:k + 16]) for k in range(0, len(data), 16))
     text = text[:start] + "\n" + body + "\n" + text[end:]
+    # Only this image's descriptor: the file holds the other UI images too.
+    start = text.index("lv_img_dsc_t ui_img_boot_logo = {")
+    end = text.index("};", start)
+    block = text[start:end]
     for field, value in (("header.cf", "LV_IMG_CF_INDEXED_2BIT"), ("header.w", str(width)),
                          ("header.h", str(height)), ("data_size", str(len(data)))):
-        text, count = re.subn(r"(\.%s = )[^,]+," % re.escape(field), r"\g<1>%s," % value, text, count=1)
+        block, count = re.subn(r"(\.%s = )[^,]+," % re.escape(field), r"\g<1>%s," % value, block, count=1)
         if count != 1:
             raise ValueError("descriptor field %s not found" % field)
+    text = text[:start] + block + text[end:]
     open(source, "w", encoding="utf-8").write(text)
     print("Logo_map: %dx%d, 2-bit indexed, %d bytes" % (width, height, len(data)))
 

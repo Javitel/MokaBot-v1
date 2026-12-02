@@ -30,6 +30,11 @@ firmware_name = env.GetProjectOption("custom_ota_firmware", "")
 firmware_version = env.GetProjectOption("custom_firmware_version", "dev")
 
 env.Append(CPPDEFINES=[("FIRMWARE_VERSION", env.StringifyMacro(firmware_version))])
+# Board name for the screen's settings (Info tab): the board's label
+# (custom_board_label), or the environment's name.
+env.Append(CPPDEFINES=[
+    ("BOARD_LABEL", env.StringifyMacro(env.GetProjectOption("custom_board_label", env["PIOENV"]))),
+])
 
 # ESP Web Tools chip family for each MCU.
 CHIP_FAMILIES = {

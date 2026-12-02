@@ -15,3 +15,19 @@
 // pins), initialises LVGL and registers its display and touch drivers. Call
 // once from setup() before ui_init().
 void displayInit();
+
+#include <stdint.h>
+
+#define BACKLIGHT_MIN_PERCENT 5   // never fully dark: the screen must stay usable
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Backlight brightness, BACKLIGHT_MIN_PERCENT-100 % (clamped). Each board
+// starts at its own default (displayDefaultBacklight()) in displayInit();
+// the saved setting is applied right after (ui_load_device_settings()).
+void displaySetBacklight(uint8_t percent);
+uint8_t displayDefaultBacklight(void);
+#ifdef __cplusplus
+}
+#endif

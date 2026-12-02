@@ -283,8 +283,9 @@ void ui_init(void)
     ui_load_preferences();
     ui_Screen1_screen_init();
     ui____initial_actions0 = lv_obj_create(NULL);
-    // auto_del frees the previous screen (the boot logo) once replaced.
-    lv_scr_load_anim(ui_Screen1, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
+    // The page of the mode chosen to start in (settings, Modes tab). auto_del
+    // frees the previous screen (the boot logo) once replaced.
+    lv_scr_load_anim(ui_boot_screen(), LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
     ui_ScreenBoot = NULL;
     ui_SplashImage = NULL;
 }

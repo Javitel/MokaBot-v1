@@ -48,7 +48,7 @@
 #define I2S_DOUT_PIN  16
 #define I2S_DIN_PIN   14
 #define BEEP_VOLUME         60      // codec volume, 0-100
-#define BEEP_AMPLITUDE      8000
+#define BEEP_AMPLITUDE      16000   // 100 % volume; the 70 % default is about the earlier 8000
 
 static Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     LCD_QSPI_CS, LCD_QSPI_CLK, LCD_QSPI_D0, LCD_QSPI_D1, LCD_QSPI_D2, LCD_QSPI_D3);
@@ -85,6 +85,17 @@ static void resetPanel() {
   Serial.printf("Display: panel reset through the TCA9554 %s\n", ok ? "done" : "FAILED");
 }
 
+// Backlight: PWM on LCD_BL (0-255). Default 39 % (the earlier fixed 100).
+#define BACKLIGHT_DEFAULT_PERCENT 39
+
+void displaySetBacklight(uint8_t percent) {
+  if (percent < BACKLIGHT_MIN_PERCENT) percent = BACKLIGHT_MIN_PERCENT;
+  if (percent > 100) percent = 100;
+  analogWrite(LCD_BL, (percent * 255 + 50) / 100);
+}
+
+uint8_t displayDefaultBacklight(void) { return BACKLIGHT_DEFAULT_PERCENT; }
+
 int boardTouchRead(int16_t *xs, int16_t *ys, int max) {
   return axs15231bTouchRead(Wire, LCD_WIDTH, LCD_HEIGHT, DISPLAY_ROTATION, xs, ys, max);
 }
@@ -101,7 +112,7 @@ void displayInit() {
   gfx->fillScreen(RGB565_BLACK);
   gfx->flush();
   pinMode(LCD_BL, OUTPUT);
-  analogWrite(LCD_BL, 100);
+  displaySetBacklight(BACKLIGHT_DEFAULT_PERCENT);
 
   canvasDisplayBegin(gfx, LCD_WIDTH, LCD_HEIGHT, DISPLAY_ROTATION);
   touchInputBegin(BOARD_TOUCH_POLL_MS);
@@ -111,6 +122,7 @@ bool boardBeepBegin() {
   if (!es8311CodecBegin(I2S_BEEP_SAMPLE_RATE, BEEP_VOLUME)) return false;
   return i2sBeepBegin(I2S_BCK_PIN, I2S_LRCK_PIN, I2S_DOUT_PIN, I2S_DIN_PIN, I2S_MCK_PIN, BEEP_AMPLITUDE);
 }
+void boardBeepConfigure(uint16_t freqHz, uint8_t volumePercent) { i2sBeepConfigure(freqHz, volumePercent); }
 void boardBeepTone() { i2sBeepTone(); }
 void boardBeepSilence(uint32_t ms) { i2sBeepSilence(ms); }
 

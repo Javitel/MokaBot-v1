@@ -27,9 +27,12 @@ struct PageRequest: Equatable {
 struct BrowserView: UIViewRepresentable {
     let transport: Transport
     let request: PageRequest
+    /// A brew file opened with the app, if any (taken once): passed to the
+    /// settings page when it has loaded.
+    let takeImport: () -> (name: String, text: String)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(transport: transport)
+        Coordinator(transport: transport, takeImport: takeImport)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -38,6 +41,7 @@ struct BrowserView: UIViewRepresentable {
         configuration.userContentController.add(WeakMessageHandler(context.coordinator), name: "mokaBridge")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.uiDelegate = context.coordinator
+        webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         return webView
     }
@@ -53,13 +57,23 @@ struct BrowserView: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "mokaBridge")
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKUIDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
         let transport: Transport
+        let takeImport: () -> (name: String, text: String)?
         weak var webView: WKWebView?
         var loadedSerial = -1
 
-        init(transport: Transport) {
+        init(transport: Transport, takeImport: @escaping () -> (name: String, text: String)?) {
             self.transport = transport
+            self.takeImport = takeImport
+        }
+
+        // ---- A brew file opened with the app ----
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard webView.url?.path.hasPrefix("/app/settings") == true, let file = takeImport() else { return }
+            let script = "window.mokabotImportFile && window.mokabotImportFile(\(jsString(file.name)),\(jsString(file.text)))"
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         // ---- Bridge (bridge.js) ----

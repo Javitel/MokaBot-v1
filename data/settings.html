@@ -129,6 +129,43 @@
       <label for="DecimalsBox">Show decimals</label>
     </fieldset>
 
+    <fieldset data-tab="display">
+      <legend>Screen</legend>
+      <label for="Backlight">Backlight (%):</label>
+      <input type="number" id="Backlight" name="Backlight" step="1" min="5" max="100"><br>
+      <small>From 5 to 100. Also in the screen's settings (gear button), with the button colour.</small>
+    </fieldset>
+
+    <fieldset data-tab="display">
+      <legend>Sound</legend>
+      <label for="Volume">Volume (%):</label>
+      <input type="number" id="Volume" name="Volume" step="1" min="0" max="100"><br>
+      <label for="BeepTone">Beep tone (Hz):</label>
+      <input type="number" id="BeepTone" name="BeepTone" step="100" min="500" max="4000"><br>
+      <small>Button beeps. Volume 0 switches them off; the tone goes from 500 to 4000 Hz in steps of 100.</small>
+    </fieldset>
+
+    <fieldset data-tab="display">
+      <legend>Modes</legend>
+      <label for="BootMode">Default brewing mode:</label>
+      <select id="BootMode" name="BootMode">
+        <option value="0">Extract</option>
+        <option value="1">Manual power</option>
+        <option value="2">Profile</option>
+      </select><br>
+      <span>Modes shown (swiping left / right on the screen):</span><br>
+      <input type="hidden" id="ModeExtract" name="ModeExtract" disabled>
+      <input type="checkbox" id="ModeExtractBox" data-target="ModeExtract" class="mode-box">
+      <label for="ModeExtractBox">Extract</label><br>
+      <input type="hidden" id="ModePower" name="ModePower" disabled>
+      <input type="checkbox" id="ModePowerBox" data-target="ModePower" class="mode-box">
+      <label for="ModePowerBox">Manual power</label><br>
+      <input type="hidden" id="ModeProfile" name="ModeProfile" disabled>
+      <input type="checkbox" id="ModeProfileBox" data-target="ModeProfile" class="mode-box">
+      <label for="ModeProfileBox">Profile</label><br>
+      <small>Hidden modes are skipped when swiping; at least one stays shown, and the default brewing mode (shown at boot) is always one of them.</small>
+    </fieldset>
+
     <fieldset data-tab="network">
       <legend>Network</legend>
       <label for="DeviceName">Device name:</label>
@@ -155,7 +192,7 @@
       <!-- Read-only, not submitted: the file name depends on the board. -->
       <label for="OtaFile">This device downloads:</label>
       <input type="text" id="OtaFile" readonly size="32"><br>
-      <small>Put each board's .bin in that folder. Long press the colour button on the screen to check for an update.</small>
+      <small>Put each board's .bin in that folder. Long press the settings (gear) button on the screen to check for an update.</small>
     </fieldset>
 
     <fieldset data-tab="display">
@@ -194,7 +231,7 @@
 
   <!-- Separate from the settings form: downloads, imports or deletes a brew
        saved in slot A/B/C. -->
-  <fieldset data-tab="brew">
+  <fieldset data-tab="brew" id="savedBrews">
     <legend>Saved brews</legend>
     <label for="brewSlot">Slot:</label>
     <select id="brewSlot">
@@ -205,8 +242,18 @@
     <button type="button" id="brewDownload" disabled>Download</button>
     <button type="button" id="brewDelete" disabled>Delete</button>
     <span id="brewDeleteStatus" role="status"></span><br>
-    <label for="brewImportFile">Import a downloaded brew into the selected slot:</label><br>
-    <input type="file" id="brewImportFile" accept=".json,application/json">
+    <label for="brewSlotName">Name:</label>
+    <input type="text" id="brewSlotName" maxlength="23" placeholder="no name">
+    <button type="button" id="brewRename" disabled>Rename</button><br>
+    <small>Shown on the screen when choosing a profile.</small><br>
+    <label for="brewOffset">Adjustment: temperature (&deg;C):</label>
+    <input type="number" id="brewOffset" step="0.5" min="-5" max="5" placeholder="0">
+    <label for="brewHeaterPower">heater power (%):</label>
+    <input type="number" id="brewHeaterPower" step="5" min="50" max="100" placeholder="as brewed">
+    <button type="button" id="brewAdjust" disabled>Save adjustment</button><br>
+    <small>Saved with the profile: every replay shifts its targets and preheat by the temperature, and heats with that power (empty: as it was brewed). On the screen: long press the profile's name.</small><br>
+    <label for="brewImportFile">Import a downloaded brew (.mokabot) into the selected slot:</label><br>
+    <input type="file" id="brewImportFile" accept=".mokabot,.json,application/json,application/octet-stream">
     <button type="button" id="brewImport">Import</button>
   </fieldset>
 
@@ -246,6 +293,7 @@
           });
           syncCheckboxesFromValues();
           showNtcPreset();
+          updateModeOptions();
           // The margin arrives in Celsius.
           overshootFahrenheit = false;
           showOvershootUnit(values.Fahrenheit === 1);
@@ -256,6 +304,28 @@
         })
         .catch(console.error);
     }
+
+    // ---- Modes: at least one shown; the mode at boot only among them.
+    var modeBoxes = Array.prototype.slice.call(document.querySelectorAll(".mode-box"));
+    var bootModeSelect = document.getElementById("BootMode");
+
+    function updateModeOptions() {
+      modeBoxes.forEach(function (box, k) { bootModeSelect.options[k].disabled = !box.checked; });
+      if (!modeBoxes[parseInt(bootModeSelect.value, 10)] || !modeBoxes[parseInt(bootModeSelect.value, 10)].checked) {
+        var first = modeBoxes.findIndex(function (box) { return box.checked; });
+        if (first >= 0) bootModeSelect.value = String(first);
+      }
+    }
+
+    modeBoxes.forEach(function (box) {
+      box.addEventListener("change", function () {
+        if (!modeBoxes.some(function (b) { return b.checked; })) {
+          box.checked = true;   // the last shown mode stays
+          document.getElementById(box.dataset.target).value = "1";
+        }
+        updateModeOptions();
+      });
+    });
 
     // ---- NTC presets: Steinhart-Hart A, B, C of the sensors on offer. 50K is
     // the firmware's default (about 48 kOhm at 25 C, B about 3940); 1K and
@@ -374,15 +444,30 @@
     var slotSelect = document.getElementById("brewSlot");
     var deleteButton = document.getElementById("brewDelete");
     var downloadButton = document.getElementById("brewDownload");
+    var renameButton = document.getElementById("brewRename");
+    var slotNameField = document.getElementById("brewSlotName");
+    var adjustButton = document.getElementById("brewAdjust");
+    var offsetField = document.getElementById("brewOffset");
+    var heaterPowerField = document.getElementById("brewHeaterPower");
 
     function formatSeconds(seconds) {
       return String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
     }
 
-    // Download and Delete only for a slot that holds a brew.
+    // Download, Delete and Rename only for a slot that holds a brew; the name
+    // field shows the selected brew's name.
     function updateDeleteButton() {
-      deleteButton.disabled = !brewSlots[slotSelect.value];
-      downloadButton.disabled = deleteButton.disabled;
+      var slot = brewSlots[slotSelect.value];
+      deleteButton.disabled = !slot;
+      downloadButton.disabled = !slot;
+      renameButton.disabled = !slot;
+      slotNameField.disabled = !slot;
+      slotNameField.value = slot && slot.name ? slot.name : "";
+      // Adjustments are for extractions only.
+      var adjustable = slot && slot.mode === 2;
+      adjustButton.disabled = offsetField.disabled = heaterPowerField.disabled = !adjustable;
+      offsetField.value = adjustable && slot.offset ? slot.offset : "";
+      heaterPowerField.value = adjustable && slot.heaterPower ? slot.heaterPower : "";
     }
 
     function loadBrewSlots() {
@@ -393,7 +478,8 @@
           Array.prototype.forEach.call(slotSelect.options, function (option) {
             var slot = data[option.value];
             option.textContent = option.value + (slot
-              ? " - " + formatSeconds(slot.seconds) + " " + (BREW_MODE_NAMES[slot.mode] || "brew")
+              ? " - " + (slot.name ? slot.name + " - " : "") + formatSeconds(slot.seconds) + " " +
+                (BREW_MODE_NAMES[slot.mode] || "brew")
               : " - empty");
           });
           updateDeleteButton();
@@ -414,8 +500,37 @@
         .catch(function () { status.textContent = "Delete failed (connection error)"; });
     });
 
+    renameButton.addEventListener("click", function () {
+      var name = slotSelect.value;
+      var status = document.getElementById("brewDeleteStatus");
+      status.textContent = "Renaming...";
+      fetch("/brewRename?slot=" + name + "&name=" + encodeURIComponent(slotNameField.value.trim()), { method: "POST" })
+        .then(function (r) { return r.text().then(function (text) { status.textContent = text; }); })
+        .then(loadBrewSlots)
+        .catch(function () { status.textContent = "Rename failed (connection error)"; });
+    });
+
+    adjustButton.addEventListener("click", function () {
+      var name = slotSelect.value;
+      var status = document.getElementById("brewDeleteStatus");
+      status.textContent = "Saving...";
+      fetch("/brewAdjust?slot=" + name + "&offset=" + (parseFloat(offsetField.value) || 0) +
+            "&heaterPower=" + (parseInt(heaterPowerField.value, 10) || 0), { method: "POST" })
+        .then(function (r) { return r.text().then(function (text) { status.textContent = text; }); })
+        .then(loadBrewSlots)
+        .catch(function () { status.textContent = "Save failed (connection error)"; });
+    });
+
+    // File name for a downloaded brew: mokabot-<slot>[-<name>].mokabot.
+    function brewFileName(slot) {
+      var name = brewSlots[slot] && brewSlots[slot].name ? brewSlots[slot].name : "";
+      name = name.replace(/[^\w\u00C0-\u024F -]+/g, "").trim().replace(/\s+/g, "-");
+      return "mokabot-" + slot + (name ? "-" + name : "") + ".mokabot";
+    }
+
     // Saves the slot's samples (GET /brewSlot, same format as the brew
-    // page's history) as mokabot-brew-<slot>.json.
+    // page's history) as a .mokabot file (JSON). In the apps it can also be
+    // shared.
     downloadButton.addEventListener("click", function () {
       var name = slotSelect.value;
       var status = document.getElementById("brewDeleteStatus");
@@ -425,7 +540,7 @@
         .then(function (blob) {
           var link = document.createElement("a");
           link.href = URL.createObjectURL(blob);
-          link.download = "mokabot-brew-" + name + ".json";
+          link.download = brewFileName(name);
           document.body.appendChild(link);
           link.click();
           link.remove();
@@ -461,41 +576,74 @@
         if (s.length >= 6) {
           line.push(s[4] === null ? 255 : Math.round(s[4]));
           line.push(s[5] === null ? 0 : Math.min(255, Math.round(s[5] * 10)));
+          // Target pressure over ambient (bar), since it is recorded.
+          if (s.length >= 7) line.push(s[6] === null ? -32768 : Math.round(s[6] * 1000));
         }
         lines.push(line.join(" "));
       }
       return lines.join("\n");
     }
 
+    // A .mokabot file opened with the app (passed in by it), imported with
+    // the Import button when no file is chosen.
+    var pendingImport = null;
+
+    // Checks a brew file's text, asks before writing it into the selected
+    // slot and sends it to POST /brewImport.
+    function importBrewText(fileName, text) {
+      var status = document.getElementById("brewDeleteStatus");
+      var name = slotSelect.value;
+      var brew;
+      try { brew = JSON.parse(text); } catch (e) { brew = null; }
+      var body = brewImportBody(brew);
+      if (body === null) { status.textContent = "Not a valid MokaBot brew file"; return Promise.resolve(); }
+      var seconds = brew.samples[brew.samples.length - 1][0];
+      var incoming = (brew.name ? brew.name + ", " : "") + formatSeconds(seconds) + " " +
+                     (BREW_MODE_NAMES[brew.mode] || "brew");
+      var question = brewSlots[name]
+        ? "Slot " + name + " holds " + formatSeconds(brewSlots[name].seconds) + " " +
+          (BREW_MODE_NAMES[brewSlots[name].mode] || "brew") + ". Replace it with " + fileName + " (" + incoming + ")?"
+        : "Import " + fileName + " (" + incoming + ") into slot " + name + "?";
+      if (!confirm(question)) return Promise.resolve();
+      status.textContent = "Importing...";
+      return fetch("/brewImport?slot=" + name + "&mode=" + brew.mode + "&power=" + (brew.power || 0) +
+                   (typeof brew.preheatDelta === "number" ? "&preheatDelta=" + brew.preheatDelta : "") +
+                   (brew.name ? "&name=" + encodeURIComponent(brew.name) : "") +
+                   (brew.offset ? "&offset=" + brew.offset : "") +
+                   (brew.heaterPower ? "&heaterPower=" + brew.heaterPower : ""),
+                   { method: "POST", headers: { "Content-Type": "text/plain" }, body: body })
+        .then(function (r) {
+          return r.text().then(function (msg) {
+            status.textContent = msg;
+            if (r.ok) pendingImport = null;
+          });
+        })
+        .then(loadBrewSlots);
+    }
+
     document.getElementById("brewImport").addEventListener("click", function () {
       var file = document.getElementById("brewImportFile").files[0];
       var status = document.getElementById("brewDeleteStatus");
-      var name = slotSelect.value;
-      if (!file) { status.textContent = "Choose a downloaded brew (.json) first"; return; }
-      file.text()
-        .then(function (text) {
-          var brew;
-          try { brew = JSON.parse(text); } catch (e) { brew = null; }
-          var body = brewImportBody(brew);
-          if (body === null) { status.textContent = "Not a valid MokaBot brew file"; return; }
-          var seconds = brew.samples[brew.samples.length - 1][0];
-          var incoming = formatSeconds(seconds) + " " + (BREW_MODE_NAMES[brew.mode] || "brew");
-          var question = brewSlots[name]
-            ? "Slot " + name + " holds " + formatSeconds(brewSlots[name].seconds) + " " +
-              (BREW_MODE_NAMES[brewSlots[name].mode] || "brew") + ". Replace it with " + file.name + " (" + incoming + ")?"
-            : "Import " + file.name + " (" + incoming + ") into slot " + name + "?";
-          if (!confirm(question)) return;
-          status.textContent = "Importing...";
-          return fetch("/brewImport?slot=" + name + "&mode=" + brew.mode + "&power=" + (brew.power || 0),
-                       { method: "POST", headers: { "Content-Type": "text/plain" }, body: body })
-            .then(function (r) { return r.text().then(function (msg) { status.textContent = msg; }); })
-            .then(loadBrewSlots);
-        })
-        .catch(function (err) {
-          console.error(err);
-          status.textContent = "Import failed (connection error)";
-        });
+      var done;
+      if (file) done = file.text().then(function (text) { return importBrewText(file.name, text); });
+      else if (pendingImport) done = importBrewText(pendingImport.name, pendingImport.text);
+      else { status.textContent = "Choose a downloaded brew (.mokabot) first"; return; }
+      done.catch(function (err) {
+        console.error(err);
+        status.textContent = "Import failed (connection error)";
+      });
     });
+
+    // Called by the Android / iOS app with a .mokabot file opened with it:
+    // shown here, ready to import into the slot chosen.
+    window.mokabotImportFile = function (fileName, text) {
+      pendingImport = { name: fileName, text: text };
+      document.getElementById("brewImportFile").value = "";
+      showTab("brew");
+      document.getElementById("brewDeleteStatus").textContent =
+        fileName + " is ready: choose the slot and press Import.";
+      document.getElementById("savedBrews").scrollIntoView();
+    };
 
     loadBrewSlots();
 
