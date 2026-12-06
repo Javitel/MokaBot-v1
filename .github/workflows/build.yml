@@ -1,8 +1,10 @@
-# Builds the firmware of every board on each push and pull request.
+# Builds the firmware of every board on each push to a branch and each pull
+# request. Not on tags: release.yml builds the release itself.
 name: Build
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 jobs:
