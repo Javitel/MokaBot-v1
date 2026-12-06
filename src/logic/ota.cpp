@@ -150,15 +150,21 @@ static int fetchText(const String &url, String &out){
 }
 
 // Compares dotted versions numerically ("1.10.0" > "1.9.2"): <0, 0 or >0.
+// A pre-release suffix ("1.1.0-Alpha") counts as older than the same version
+// without one ("1.1.0"), so a board on the alpha is offered the release.
 static int compareVersions(const String &a, const String &b){
+  int dashA = a.indexOf('-'), dashB = b.indexOf('-');
+  String na = dashA < 0 ? a : a.substring(0, dashA);
+  String nb = dashB < 0 ? b : b.substring(0, dashB);
   int ia = 0, ib = 0;
-  while(ia < (int)a.length() || ib < (int)b.length()){
-    long na = 0, nb = 0;
-    while(ia < (int)a.length() && a[ia] != '.') { if(isdigit((unsigned char)a[ia])) na = na * 10 + (a[ia] - '0'); ia++; }
-    while(ib < (int)b.length() && b[ib] != '.') { if(isdigit((unsigned char)b[ib])) nb = nb * 10 + (b[ib] - '0'); ib++; }
-    if(na != nb) return na < nb ? -1 : 1;
+  while(ia < (int)na.length() || ib < (int)nb.length()){
+    long va = 0, vb = 0;
+    while(ia < (int)na.length() && na[ia] != '.') { if(isdigit((unsigned char)na[ia])) va = va * 10 + (na[ia] - '0'); ia++; }
+    while(ib < (int)nb.length() && nb[ib] != '.') { if(isdigit((unsigned char)nb[ib])) vb = vb * 10 + (nb[ib] - '0'); ib++; }
+    if(va != vb) return va < vb ? -1 : 1;
     ia++; ib++;
   }
+  if((dashA < 0) != (dashB < 0)) return dashA < 0 ? 1 : -1;
   return 0;
 }
 

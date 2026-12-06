@@ -1,6 +1,6 @@
 {
   "name": "MokaBot (WT32-SC01)",
-  "version": "1.0.17",
+  "version": "1.1.0-Alpha",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -19,7 +19,7 @@
           "offset": 57344
         },
         {
-          "path": "wt32-sc01.bin?v=31796282fe74",
+          "path": "wt32-sc01.bin?v=7dcfc0d4f138",
           "offset": 65536
         }
       ]
