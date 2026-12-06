@@ -5,7 +5,7 @@
 **A moka pot with a brain: PID temperature control, pressure-aware brewing, profiles and a touchscreen.**
 
 [![Latest release](https://img.shields.io/github/v/release/Javitel/MokaBot-v1?label=release)](https://github.com/Javitel/MokaBot-v1/releases/latest)
-[![Release build](https://github.com/Javitel/MokaBot-v1/actions/workflows/release.yml/badge.svg)](https://github.com/Javitel/MokaBot-v1/actions)
+[![Build](https://github.com/Javitel/MokaBot-v1/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Javitel/MokaBot-v1/actions/workflows/build.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
 [**Web installer**](https://javitel.github.io/MokaBot-v1/flash.html) ·
