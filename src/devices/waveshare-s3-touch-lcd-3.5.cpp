@@ -43,6 +43,9 @@
 #define TCA9554_REG_OUTPUT  0x01
 #define TCA9554_REG_CONFIG  0x03
 #define EXIO_LCD_RST        1
+// EXIO7 enables the speaker amplifier (PA_CTRL in the schematic): driven
+// high, or the beeps stay silent.
+#define EXIO_PA_CTRL        7
 
 // Audio: ES8311 codec fed through I2S. MCLK is on GPIO 12 here (the 3.5B
 // uses 44: its GPIO 12 is the LCD's chip select).
@@ -75,12 +78,14 @@ static bool tca9554Write(uint8_t reg, uint8_t value) {
   return false;
 }
 
-// Pulses EXIO1 of the TCA9554 to reset the LCD. Only EXIO1 is made an
-// output; the other expander pins stay inputs.
+// Pulses EXIO1 of the TCA9554 to reset the LCD, and switches the speaker
+// amplifier on (EXIO7 high). Only EXIO1 and EXIO7 are made outputs; the other
+// expander pins stay inputs.
 static void resetPanel() {
   const uint8_t rstMask = 1 << EXIO_LCD_RST;
+  const uint8_t outputs = rstMask | (1 << EXIO_PA_CTRL);
   bool ok = tca9554Write(TCA9554_REG_OUTPUT, 0xFF);
-  ok &= tca9554Write(TCA9554_REG_CONFIG, (uint8_t)~rstMask);
+  ok &= tca9554Write(TCA9554_REG_CONFIG, (uint8_t)~outputs);
   delay(10);
   ok &= tca9554Write(TCA9554_REG_OUTPUT, (uint8_t)~rstMask);
   delay(10);

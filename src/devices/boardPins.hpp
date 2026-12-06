@@ -43,7 +43,13 @@
 
 #elif defined(BOARD_WT32_SC01)
 
+// The heater relay: GPIO 32 on the moka pots built so far, GPIO 2 on the
+// WT32 adapter board. Both are switched together, so the same firmware
+// drives either. GPIO 2 is a strapping pin: it must not be pulled high while
+// the board resets (keep it floating or pulled low there, e.g. the relay
+// input's own pull-down), or the ESP32 does not boot from flash.
 #define PIN_HEATER      32
+#define PIN_HEATER_2    2
 // Button beeps: a passive buzzer (driven with PWM at the tone's frequency)
 // between this pin and GND. A small piezo can be wired directly; a magnetic
 // buzzer (20-40 mA) needs an NPN transistor (1 k to its base) and a diode

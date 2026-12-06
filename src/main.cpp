@@ -121,6 +121,21 @@ static void updateLabel(String &last,const String &text, void (*setter)(const ch
   setter(text.c_str());
 }
 
+// A target in the screen's unit without the unit letter, with decimals as
+// set (Brew tab, Numbers): "96.0°" / "96°".
+static String targetValue(float celsius){
+  float value = ui_use_fahrenheit() ? celsius * 9 / 5 + 32 : celsius;
+  if(ui_show_decimals()) return String(value, 1) + "\xC2\xB0";
+  return String((int)lroundf(value)) + "\xC2\xB0";
+}
+
+// Whole degrees in the screen's unit, e.g. "96°" ("--" when unknown).
+static String wholeDegrees(float celsius){
+  if(isnan(celsius)) return "--";
+  float value = ui_use_fahrenheit() ? celsius * 9 / 5 + 32 : celsius;
+  return String((int)lroundf(value)) + "\xC2\xB0";
+}
+
 String formatValue(float value, const char *prefix, const char *suffix){
   return String(prefix) + String(value, ui_show_decimals() ? 1 : 0) + suffix;
 }
@@ -159,6 +174,13 @@ static void screenText(const char *in, char *out, size_t size){
   out[n] = '\0';
 }
 
+// Colours of the state line (setStateLabel).
+#define STATE_GREY   0x9e9e9e
+#define STATE_ORANGE 0xfb8c00
+#define STATE_GREEN  0x43a047
+#define STATE_BLUE   0x1e88e5
+#define STATE_RED    0xe53935
+
 void calculateLabels(void *param){
   initCycle = true;
   bool lastBleConnected = false;
@@ -169,6 +191,9 @@ void calculateLabels(void *param){
   String lastProgressText;
   String lastIp, lastTempText, lastPressureText, lastTargetText, lastExtraText, lastBloomText, lastBrewText, lastExtractText, lastProfileStatusText;
   int lastStatus = -1;
+  bool manualDone = false;   // the last manual power run reached its cut-off
+  String lastStateText, lastTargetsText;
+  uint32_t lastStateColor = 0;
   while(true){
     vTaskDelay( pdMS_TO_TICKS( 50 ));
     currentPressure = getCurrentPressure();
@@ -180,7 +205,7 @@ void calculateLabels(void *param){
     String tempText = (currentTemp <= -50.0 || isnan(currentTemp)) ? String("DISC.") : formatTemp(currentTemp, "");
     // Pressure moves in thousandths of a bar, so it needs more precision than
     // temperatures; 1 decimal would freeze the label at "1.0bar".
-    String pressureText = prepareLabel(currentPressure/100000, 3, "bar");
+    String pressureText = prepareLabel(currentPressure/100000, 3, " bar");
     String targetText, extraText, bloomText, brewText;
     String extractText = "EXTRACT";
     String profileStatusText;
@@ -189,11 +214,12 @@ void calculateLabels(void *param){
       bloomText="";
       brewText="";
       targetText = formatTemp(getTargetHeatingTemp(), "");
-      extraText = formatTemp(getBoilingTemp(currentPressure/100000), "Boils at: ");
+      extraText = "Boils at " + wholeDegrees(getBoilingTemp(currentPressure/100000));
     }
     else if(status == 2){
       targetText = formatTemp(getTargetBoilingTemp(), "");
-      extraText = "Pressure: " + String(getPressureByTemp(getTargetBoilingTemp(),getCalibratedPressure())) + "bar";
+      // The target's pressure is beside the extraction target.
+      extraText = "";
       bloomText = (getBloomTime() == -1) ? String("OFF") : formatValue(getBloomTime(), "Bloom: ", "s");
       brewText = formatValue(getBrewTime(), "Brew: ", "s");
     }
@@ -211,66 +237,127 @@ void calculateLabels(void *param){
       brewText="";
     }
     else{
+      // OFF: the bloom (the targets have their own rows). How the last brew
+      // ended is on the state line.
       targetText = "OFF";
-      // The last extraction ended by itself (see getBrewStopReason()).
-      extraText = getBrewStopReason() == BREW_STOP_LOW_WATER ? "Ended: low water"
-                : getBrewStopReason() == BREW_STOP_OVERSHOOT ? "Ended: overshoot" : "";
-      // Result of a PID calibration that just finished or stopped.
-      if(pidTunePhase() == PID_TUNE_DONE || pidTunePhase() == PID_TUNE_FAILED) extraText = pidTuneMessage();
+      double bloom = getBloomTargetTime();
+      extraText = bloom > 0 ? "Bloom " + String((int)bloom) + " s" : String("");
       bloomText="";
       brewText="";
+      // Result of a PID calibration that just finished or stopped.
+      if(pidTunePhase() == PID_TUNE_DONE || pidTunePhase() == PID_TUNE_FAILED) extraText = pidTuneMessage();
     }
     // Power page (swiped to from the main screen): the target label shows the
     // power percentage instead of the target temperature.
+    // Manual power page: the percentage, when it stops (boiling point now +
+    // the cut-off from the settings), START / STOP.
+    float manualCutoff = getBoilingPointNow() + getManualCutoff();
     if(ui_power_page()){
-      targetText = String(ui_get_power_percent()) + "%";
-      // Info line shows whether manual power is running.
-      extraText = (status == 3) ? "ON" : "OFF";
+      targetText = String(status == 3 ? getManualPower() : ui_get_power_percent()) + "%";
+      extraText = "Stops at " + wholeDegrees(manualCutoff);
+      extractText = status == 3 ? "STOP" : "START";
     }
-    // Profile page: the selected saved brew instead of a target.
+    // Profile page: which profile on the right (letter, name, details), what
+    // happens now on the left (graph, temperature, state line).
+    int profileElapsed = -1, profileSeconds = 0;
     if(ui_profile_page()){
       int profile = ui_get_selected_profile();
       if(profile < 0){
-        targetText = "Empty";
-        extraText = "";
+        targetText = "--";
+        extraText = "No saved brews";
+        profileStatusText = "Save one when\na brew ends";
       }
       else{
         targetText = String((char)('A' + profile));
-        int seconds = brewSlotSeconds(profile);
-        int elapsed = brewProfileElapsed();
-        char info[32];
-        if(elapsed >= 0){
-          // Replaying: progress of the saved brew.
-          if(elapsed > seconds) elapsed = seconds;
-          snprintf(info, sizeof(info), "%02d:%02d / %02d:%02d", elapsed / 60, elapsed % 60, seconds / 60, seconds % 60);
-        }
+        char name[BREW_NAME_SIZE];
+        screenText(brewSlotName(profile), name, sizeof(name));
+        extraText = name[0] ? String(name) : String("No name");
+        profileSeconds = brewSlotSeconds(profile);
+        profileElapsed = brewProfileElapsed();
+        // Details: while it runs, its target now; otherwise its duration and
+        // the temperatures it would use today (preheat > highest target),
+        // then the adjustment, if any.
+        String peak = wholeDegrees(brewSlotPeakTarget(profile));
+        if(status == 1) profileStatusText = "Preheat to " + wholeDegrees(getTargetHeatingTemp()) + "\nThen up to " + peak;
+        else if(status == 2) profileStatusText = formatTemp(getPidTarget(), "Target ") + "\nUp to " + peak;
+        else if(status == 3) profileStatusText = String(getManualPower()) + "% power";
         else{
-          // The name given to the brew, with its duration when it fits on
-          // the line; unnamed: duration and mode.
-          char name[BREW_NAME_SIZE];
-          screenText(brewSlotName(profile), name, sizeof(name));
-          if(name[0] == '\0'){
-            snprintf(info, sizeof(info), "%02d:%02d %s", seconds / 60, seconds % 60,
-                     brewSlotMode(profile) == 3 ? "manual power" : "extraction");
+          char line[96];
+          int s = profileSeconds;
+          if(brewSlotMode(profile) == 3){
+            snprintf(line, sizeof(line), "%d:%02d\nManual power %d%%", s / 60, s % 60, brewSlotPower(profile));
           }
-          else if(strlen(name) <= 14) snprintf(info, sizeof(info), "%s  %02d:%02d", name, seconds / 60, seconds % 60);
-          else snprintf(info, sizeof(info), "%s", name);
+          else{
+            snprintf(line, sizeof(line), "%d:%02d\nPreheat %s\nExtract up to %s", s / 60, s % 60,
+                     wholeDegrees(brewSlotPreheat(profile)).c_str(), peak.c_str());
+          }
+          profileStatusText = line;
+          float offset = brewSlotOffset(profile);
+          int power = brewSlotHeaterPower(profile);
+          if(offset != 0 || power > 0){
+            char adjust[40] = "";
+            size_t n = 0;
+            if(offset != 0) n += snprintf(adjust + n, sizeof(adjust) - n, "%+.1f\xC2\xB0", ui_use_fahrenheit() ? offset * 9 / 5 : offset);
+            if(power > 0) n += snprintf(adjust + n, sizeof(adjust) - n, "%s%d%%", n ? "  " : "", power);
+            if(brewSlotAdjustOnce(profile)) snprintf(adjust + n, sizeof(adjust) - n, " once");
+            profileStatusText += String("\n") + adjust;
+          }
         }
-        extraText = info;
-        // Under the target letter, where PREHEAT is on the extract page:
-        // target temperature and mode. While OFF, the preheat temperature
-        // the profile will start from.
-        if(status == 1) profileStatusText = formatTemp(getTargetHeatingTemp(), "") + "\npreheating";
-        else if(status == 2) profileStatusText = formatTemp(getPidTarget(), "") + "\nextracting";
-        else if(status == 3) profileStatusText = String(getManualPower()) + "%\nmanual power";
-        else{
-          float preheat = brewSlotPreheat(profile);
-          profileStatusText = (isnan(preheat) ? String("--") : formatTemp(preheat, "")) + "\noff";
-        }
-        // Ended early: the boiler ran low on water.
-        if(status == 0 && getBrewStopReason() == BREW_STOP_OVERSHOOT) extraText = "Ended: overshoot";
-        if(status == 0 && getBrewStopReason() == BREW_STOP_LOW_WATER) extraText = "Ended: low water";
         if(brewProfileNeedsPreheat(profile)) extractText = "PREHEAT";
+      }
+    }
+
+    // State line under the target, in its colour.
+    String stateText = "OFF";
+    uint32_t stateColor = STATE_GREY;
+    char clock[24];
+    if(isCalibrationHeating()){ stateText = "CALIBRATING"; stateColor = STATE_ORANGE; }
+    else if(status == 1){
+      bool ready = currentTemp >= getTargetHeatingTemp() - 0.5;
+      stateText = ready ? "READY" : "PREHEATING";
+      stateColor = ready ? STATE_GREEN : STATE_ORANGE;
+    }
+    else if(status == 2){
+      int phase = getBrewPhase();
+      if(phase == BREW_PHASE_HEATING){ stateText = "HEATING"; stateColor = STATE_ORANGE; }
+      else{
+        stateText = phase == BREW_PHASE_BLOOM ? "BLOOM" : "EXTRACTING";
+        stateColor = phase == BREW_PHASE_BLOOM ? STATE_BLUE : STATE_RED;
+      }
+      // Brew time since EXTRACT was pressed, as a profile's.
+      int s = brewHistoryRunSeconds();
+      if(s < 0) s = 0;
+      snprintf(clock, sizeof(clock), " %d:%02d", s / 60, s % 60);
+      stateText += clock;
+    }
+    else if(status == 3){
+      int s = brewHistoryRunSeconds();
+      if(s < 0) s = 0;
+      snprintf(clock, sizeof(clock), " %d:%02d", s / 60, s % 60);
+      stateText = String("HEATING") + clock;
+      stateColor = STATE_RED;
+    }
+    else if(status == 4){ stateText = "PID CALIBRATION"; stateColor = STATE_ORANGE; }
+    // A manual power run that stopped by itself at the cut-off.
+    if(status == 3) manualDone = false;
+    else if(lastStatus == 3 && status == 0 && currentTemp >= manualCutoff - 1) manualDone = true;
+    else if(status != 0) manualDone = false;
+    if(ui_power_page() && status == 0 && manualDone){
+      stateText = "DONE: reached " + wholeDegrees(manualCutoff);
+      stateColor = STATE_GREEN;
+    }
+    // How the last brew ended (the boiler ran low on water).
+    if(!ui_power_page() && status == 0 && getBrewStopReason() != BREW_STOP_NONE){
+      stateText = getBrewStopReason() == BREW_STOP_OVERSHOOT ? "ENDED: overshoot" : "ENDED: low water";
+      stateColor = STATE_ORANGE;
+    }
+    if(ui_profile_page()){
+      // A replay: elapsed of its total.
+      if(status == 2 && profileElapsed >= 0 && getBrewPhase() != BREW_PHASE_HEATING){
+        int e = profileElapsed < profileSeconds ? profileElapsed : profileSeconds;
+        snprintf(clock, sizeof(clock), " %d:%02d / %d:%02d", e / 60, e % 60, profileSeconds / 60, profileSeconds % 60);
+        stateText = String("EXTRACTING") + clock;
+        stateColor = STATE_RED;
       }
     }
 
@@ -293,6 +380,47 @@ void calculateLabels(void *param){
     updateLabel(lastBrewText, brewText, setProTemp);
     updateLabel(lastExtractText, extractText, setExtractButtonLabel);
     updateLabel(lastProfileStatusText, profileStatusText, setProfileStatusLabel);
+    // Bottom buttons: filled = the next step, outlined = possible, greyed =
+    // not now. Nothing starts without a temperature reading; OFF / STOP
+    // always work.
+    bool tempValid = !isnan(currentTemp) && currentTemp > -50.0;
+    int preheatButton = ACTION_FILLED, mainButton = ACTION_FILLED;
+    if(ui_power_page()){
+      mainButton = (status == 3 || tempValid) ? ACTION_FILLED : ACTION_DISABLED;
+    }
+    else if(ui_profile_page()){
+      mainButton = (ui_get_selected_profile() >= 0 && (tempValid || status != 0)) ? ACTION_FILLED : ACTION_DISABLED;
+    }
+    else{
+      bool bloomPending = status == 2 && getBrewPhase() != BREW_PHASE_EXTRACTING && getBloomTargetTime() > 0;
+      if(status == 2 || status == 3 || status == 4 || !tempValid) preheatButton = ACTION_DISABLED;
+      else preheatButton = status == 0 ? ACTION_FILLED : ACTION_OUTLINED;
+      if(status == 2) mainButton = bloomPending ? ACTION_FILLED : ACTION_DISABLED;
+      else if(status == 3 || status == 4 || !tempValid) mainButton = ACTION_DISABLED;
+      else if(status == 1) mainButton = currentTemp >= getTargetHeatingTemp() - 0.5 ? ACTION_FILLED : ACTION_OUTLINED;
+      else mainButton = ACTION_OUTLINED;   // from cold is possible; PREHEAT is the next step
+      if(bloomPending) extractText = "SKIP BLOOM";
+    }
+    ui_set_action_buttons(preheatButton, mainButton);
+    // Extract page: both targets; starting a preheat / an extraction selects
+    // its row for + / -.
+    // What the extraction target adds to the ambient pressure (bar).
+    float overAmbient = getPressureByTemp(getTargetBoilingTemp(), getCalibratedPressure()) - currentPressure / 100000;
+    char overText[16];
+    snprintf(overText, sizeof(overText), "%+.2f bar", overAmbient);
+    String targetPressure = overText;
+    String targetsText = targetValue(getTargetHeatingTemp()) + "|" + targetValue(getTargetBoilingTemp()) + "|" + targetPressure;
+    if(initCycle || targetsText != lastTargetsText){
+      ui_set_extract_targets(targetValue(getTargetHeatingTemp()).c_str(), targetValue(getTargetBoilingTemp()).c_str(),
+                             targetPressure.c_str());
+      lastTargetsText = targetsText;
+    }
+    if(status != lastStatus && (status == 1 || status == 2)) ui_select_extract_target(status == 2);
+    if(initCycle || stateText != lastStateText || stateColor != lastStateColor){
+      setStateLabel(stateText.c_str(), stateColor);
+      lastStateText = stateText;
+      lastStateColor = stateColor;
+    }
     // Blue square while a phone is connected over Bluetooth; it flashes for
     // BLE_FLASH_MS after connecting, to tell which MokaBot the phone joined.
     bool ble = bleConnected();
@@ -354,6 +482,8 @@ void calculateLabels(void *param){
 }
 
 void setup() {
+  // Heater off before anything else (its pin floats until set).
+  mokaHeaterOff();
   Serial.begin(115200);
 #if defined(BOARD_WT32_SC01)
   if(psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, free);
@@ -380,6 +510,10 @@ void setup() {
   }
   currentPressure = getCurrentPressure();
   lvglMutex = xSemaphoreCreateMutex();
+  // The main screen is built before the tasks that draw it (UI) and update
+  // its labels (labels) start: building it takes longer than their first
+  // cycle, and LVGL is not thread safe.
+  ui_init();
   // I2C users (PID reads the BMP280, sensors, pressure) on CORE_I2C, with the
   // touch task; LVGL drawing and label updates alone on CORE_UI.
   // Records the brew curve for the brew page (before the web server starts).
@@ -395,7 +529,6 @@ void setup() {
   xTaskCreatePinnedToCore(calculateLabels, "labels",4096, NULL, 8, &LabelsTasks, CORE_UI);
   // No I2C; next to the WiFi stack (core 0) at low priority.
   xTaskCreatePinnedToCore(webserverService, "webserver",4096, NULL, 3, &WebserviceTask, CORE_I2C);
-  ui_init();
   // Bluetooth link for the Android app (no-op on boards built without MOKA_BLE).
   bleStart();
   initCycle = true;

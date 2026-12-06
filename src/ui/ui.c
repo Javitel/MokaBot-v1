@@ -137,11 +137,9 @@ static void short_wifi_toggle(void)
 void ui_event_Button1(lv_event_t * e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);
-    if(event_code == LV_EVENT_LONG_PRESSED) {
-        ui_note_long_press();
-        saveTargetTemp(e);
-    }
-    else if(event_code == LV_EVENT_SHORT_CLICKED ) {
+    // OFF only switches off (the targets are saved with a long press on
+    // them, see target_row_event).
+    if(event_code == LV_EVENT_SHORT_CLICKED ) {
         beep();
         short_switch_off();
     }
@@ -177,7 +175,7 @@ void ui_event_Button3(lv_event_t * e)
     if(event_code == LV_EVENT_LONG_PRESSED) {
         ui_note_long_press();
         if(ui_power_page()) {
-            // Hold EXTRACT on the power page: save the percentage.
+            // Hold START on the power page: save the percentage.
             ui_save_power_percent();
         }
         else {
@@ -188,13 +186,18 @@ void ui_event_Button3(lv_event_t * e)
     else if(event_code == LV_EVENT_SHORT_CLICKED) {
         beep();
         if(ui_power_page()){
-            short_manual_power();
+            // START, or STOP while it runs.
+            if(getMokaStatus() == 3) short_switch_off();
+            else short_manual_power();
         }else{
             short_boil();
         }
 
     }
 }
+
+// Manual power: + / - change it by this much (50-100 %).
+#define POWER_STEP 5
 
 // + and - have no long press: act immediately on every short click.
 void ui_event_Button4(lv_event_t * e)
@@ -206,7 +209,7 @@ void ui_event_Button4(lv_event_t * e)
             if(getMokaStatus() == 0) ui_select_profile(1);
         }
         else if(ui_power_page()) {
-            ui_adjust_power_percent(1);
+            ui_adjust_power_percent(POWER_STEP);
             // Running in manual power: apply the new percentage right away.
             if(getMokaStatus() == 3) setManualPower(ui_get_power_percent());
         }
@@ -222,7 +225,7 @@ void ui_event_Button5(lv_event_t * e)
             if(getMokaStatus() == 0) ui_select_profile(-1);
         }
         else if(ui_power_page()) {
-            ui_adjust_power_percent(-1);
+            ui_adjust_power_percent(-POWER_STEP);
             if(getMokaStatus() == 3) setManualPower(ui_get_power_percent());
         }
         else decreaseTargetTemp(e);

@@ -8,6 +8,9 @@ extern "C" {
 // Arduino core's own init() hook, which runs it before setup(), before any
 // bus or the serial port exists.
 void mokaInit(void);
+// The heater pin(s) as outputs, switched off. First thing in setup(): until
+// then they float, and a floating relay / SSR input can switch the heater on.
+void mokaHeaterOff(void);
 void pidUpdate(void);
 void updateSensors(void *param);
 // Task: reads the ambient pressure and temperature (BMP280) periodically.
@@ -93,6 +96,9 @@ double getActiveHeaterPower();
 // Highest preheat target: boiling point (current pressure) + preheat offset,
 // at most 110 C.
 float getHeatingLimit();
+// Boiling point (C) at the ambient pressure now (the calibrated one without
+// a pressure reading).
+float getBoilingPointNow();
 // Boiling calibration: preheat (status 1) towards 110 C, past the preheat
 // limit. Any status change ends it.
 void calibrationHeatingOn();
@@ -127,6 +133,12 @@ void setPID(double newP, double newI, double newD);
 void resetPidDefaults();
 void getDefaultPID(double *pid);
 void setResistorValues(double newR, double newA, double newB, double newC);
+// Extraction (status 2): heating to the bloom temperature, bloom, then
+// extraction.
+#define BREW_PHASE_HEATING    0
+#define BREW_PHASE_BLOOM      1
+#define BREW_PHASE_EXTRACTING 2
+int getBrewPhase();
 double getBloomTime();
 double getBrewTime();
 double getBloomOffset();

@@ -111,6 +111,20 @@ static bool fahrenheitBeforeEdit, decimalsBeforeEdit;
 
 static void update_settings_tabs(void);
 static void show_modes(void);
+// Top bar mode tabs (one per page) and the state line (pages section).
+static lv_obj_t * ui_ModeTabs[3];
+static lv_obj_t * ui_StateLabel;
+static void update_mode_tabs(void);
+// Bottom PREHEAT / EXTRACT states (ui_set_action_buttons) and the extract
+// page's target caption.
+static int actionPreheat = -1, actionMain = -1;
+// Extract page: both targets, preheat and extraction, one row each; + / -
+// change the selected one (ui_extract_target).
+static lv_obj_t * ui_TargetRowName[2];
+static lv_obj_t * ui_TargetRowValue[2];
+static int extractTarget = 0;   // 0 preheat, 1 extraction
+static lv_obj_t * ui_TargetPressure;   // extraction target's pressure over ambient
+static void show_extract_targets(void);
 // Help pages in the Info tab (help section below).
 static lv_obj_t * ui_HelpTitle;
 static lv_obj_t * ui_HelpText;
@@ -143,6 +157,10 @@ static void apply_button_color(lv_color_t c)
     lv_obj_set_style_bg_color(ui_DecimalsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
     update_settings_tabs();
     show_modes();
+    if(ui_ModeTabs[0]) update_mode_tabs();
+    // Outlines in the new colour (ui_set_action_buttons applies them again).
+    actionPreheat = actionMain = -1;
+    if(ui_TargetRowName[0]) show_extract_targets();
 }
 
 // Takes the wheel's current colour (hue/saturation from the wheel, shade
@@ -663,7 +681,7 @@ static void create_settings_panel(void)
         lv_obj_center(label);
         ui_BootModeButtons[i] = button;
     }
-    settings_label(page, "Modes shown (swipe)", 92);
+    settings_label(page, "Modes shown", 92);
     for(int i = 0; i < 3; i++) {
         lv_obj_t * button = lv_btn_create(page);
         lv_obj_set_size(button, 196, 44);
@@ -1203,7 +1221,7 @@ void ui_offer_brew_save(void)
 // would be replayed today (target, accent colour) over the temperatures it
 // was brewed with (grey). While it replays: the temperature now (white), a
 // marker at the elapsed time and a progress bar under it.
-#define GRAPH_W 230
+#define GRAPH_W 206   // ends at x 229: the right column starts at 236
 #define GRAPH_H 70
 #define GRAPH_REFRESH_MS 10000   // targets follow the ambient pressure
 
@@ -1212,7 +1230,6 @@ static lv_obj_t * ui_GraphTarget;
 static lv_obj_t * ui_GraphTemp;
 static lv_obj_t * ui_GraphLive;
 static lv_obj_t * ui_GraphMarker;
-static lv_obj_t * ui_GraphAdjust;
 static lv_obj_t * ui_ProfileBar;
 static lv_point_t graphTargetPoints[BREW_CURVE_POINTS];
 static lv_point_t graphTempPoints[BREW_CURVE_POINTS];
@@ -1260,7 +1277,7 @@ static void create_profile_graph(void)
     ui_ProfileGraph = lv_obj_create(ui_Screen1);
     lv_obj_remove_style_all(ui_ProfileGraph);
     lv_obj_set_size(ui_ProfileGraph, GRAPH_W, GRAPH_H);
-    lv_obj_align(ui_ProfileGraph, LV_ALIGN_CENTER, -100, -69);
+    lv_obj_align(ui_ProfileGraph, LV_ALIGN_CENTER, -114, -69);
     lv_obj_set_style_border_width(ui_ProfileGraph, 1, LV_PART_MAIN);
     lv_obj_set_style_border_color(ui_ProfileGraph, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
     lv_obj_clear_flag(ui_ProfileGraph, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -1268,22 +1285,19 @@ static void create_profile_graph(void)
     ui_GraphTarget = graph_line(lv_color_hex(color), 3);
     ui_GraphLive = graph_line(lv_color_white(), 2);
     ui_GraphMarker = graph_line(lv_palette_main(LV_PALETTE_RED), 2);
-    ui_GraphAdjust = lv_label_create(ui_ProfileGraph);
-    lv_obj_set_style_text_color(ui_GraphAdjust, lv_color_white(), LV_PART_MAIN);
-    lv_obj_align(ui_GraphAdjust, LV_ALIGN_TOP_LEFT, 3, 1);
     ui_ProfileBar = lv_bar_create(ui_Screen1);
     lv_obj_set_size(ui_ProfileBar, GRAPH_W, 6);
-    lv_obj_align(ui_ProfileBar, LV_ALIGN_CENTER, -100, -29);
+    lv_obj_align(ui_ProfileBar, LV_ALIGN_CENTER, -114, -29);
     lv_bar_set_range(ui_ProfileBar, 0, 1000);
     lv_obj_add_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Draws the profile's curve (scale from its targets and temperatures).
-static void draw_profile_curve(int profile)
+static float curveTargets[BREW_CURVE_POINTS], curveTemps[BREW_CURVE_POINTS];
+
+// Draws a curve (scale from its targets and temperatures).
+static void draw_curve(const float * targets, const float * temps, int count)
 {
-    static float targets[BREW_CURVE_POINTS], temps[BREW_CURVE_POINTS];
-    int count = brewSlotCurve(profile, targets, temps);
     graphMin = 1000;
     graphMax = -1000;
     for(int k = 0; k < count; k++) {
@@ -1315,24 +1329,44 @@ static void draw_profile_curve(int profile)
     else lv_obj_add_flag(ui_GraphTarget, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_line_color(ui_GraphTarget, lv_color_hex(color), LV_PART_MAIN);
     lv_obj_set_style_bg_color(ui_ProfileBar, lv_color_hex(color), LV_PART_INDICATOR);
+    if(count == 0) lv_obj_add_flag(ui_GraphTemp, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(ui_GraphTemp, LV_OBJ_FLAG_HIDDEN);
+}
 
-    // The adjustment the next replay uses, "*" when for this brew only.
+// The profile's curve as it would be replayed today.
+static void draw_profile_curve(int profile)
+{
+    draw_curve(curveTargets, curveTemps, brewSlotCurve(profile, curveTargets, curveTemps));
+    // Redrawn when the adjustment changes (it moves the targets).
     float offset = brewSlotOffset(profile);
     int power = brewSlotHeaterPower(profile);
-    char text[32] = "";
-    if(offset != 0 || power > 0) {
-        size_t n = 0;
-        if(offset != 0) n += snprintf(text + n, sizeof(text) - n, "%+.1f" DEGREE, useFahrenheit ? offset * 9 / 5 : offset);
-        if(power > 0) n += snprintf(text + n, sizeof(text) - n, "%s%d%%", n ? "  " : "", power);
-        if(brewSlotAdjustOnce(profile)) snprintf(text + n, sizeof(text) - n, " *");
-    }
-    lv_label_set_text(ui_GraphAdjust, text);
     graphOffset = offset + power * 1000;   // any change redraws
+}
+
+// Extract page: the current (or last) brew, redrawn every 2 s.
+#define LIVE_GRAPH_MS 2000
+#define GRAPH_EXTRACT (-2)   // graphProfile while showing the extract page's curve
+
+static void update_extract_graph(void)
+{
+    lv_obj_clear_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_ProfileBar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_GraphMarker, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_GraphLive, LV_OBJ_FLAG_HIDDEN);
+    if(graphProfile == GRAPH_EXTRACT && lv_tick_get() - graphDrawnMs < LIVE_GRAPH_MS) return;
+    draw_curve(curveTargets, curveTemps, brewHistoryCurve(curveTargets, curveTemps));
+    graphProfile = GRAPH_EXTRACT;
+    graphLastPoint = -1;
+    graphDrawnMs = lv_tick_get();
 }
 
 void ui_update_profile_graph(int profile, int elapsed, float temperature)
 {
     if(ui_ProfileGraph == NULL) return;
+    if(currentPage == PAGE_EXTRACT) {
+        update_extract_graph();
+        return;
+    }
     bool show = currentPage == PAGE_PROFILE && profile >= 0;
     if(!show) {
         lv_obj_add_flag(ui_ProfileGraph, LV_OBJ_FLAG_HIDDEN);
@@ -1598,19 +1632,23 @@ static const char * const HELP_TITLES[] = {
 };
 static const char * const HELP_TEXTS[] = {
     // Pages and modes
-    "Swipe left or right to change page:\n"
+    "Tap the tabs at the top (or swipe left or right) to change mode:\n"
     "- Extraction: heats to a target temperature and brews.\n"
-    "- Manual power: the heater runs at a fixed power.\n"
+    "- Manual power: the heater runs at a fixed power (+ / - by 5 %) until "
+    "the temperature shown as \"Stops at\". START / STOP; hold START to save "
+    "the power.\n"
     "- Profiles: replays a saved brew (A, B, C).\n"
     "Changing page switches the moka off. The settings (gear, Brew tab) "
     "choose the default brewing mode and hide the modes you do not use.",
     // Buttons
     "Tap / long press:\n"
-    "- OFF: switch off / save the target temperature.\n"
+    "- OFF: switch off.\n"
+    "- Preheat / Extract temperatures: tap to choose which + / - change / long "
+    "press to save both.\n"
     "- PREHEAT: preheat / calibrate the boiling point.\n"
     "- EXTRACT: brew (tap again to skip the bloom) / brew with a manual bloom.\n"
     "- + / -: target temperature, power or profile.\n"
-    "- Network button (top left): WiFi or Bluetooth / forget the WiFi.",
+    "- Network button (top bar): WiFi or Bluetooth / forget the WiFi.",
     // Brewing
     "1. PREHEAT heats the water just below the boiling point.\n"
     "2. EXTRACT starts the brew: an optional bloom, then the extraction.\n"
@@ -1816,12 +1854,12 @@ void ui_set_ble_pin(uint32_t pin)
 }
 
 // ---- Bluetooth indicator ------------------------------------------------------
-// Blue 5x5 px square in the top left corner (5 px in from each edge) while a
-// phone is connected over Bluetooth. On the top layer, so it stays visible on
-// every page and screen.
-#define BLE_INDICATOR_SIZE  5
+// Blue dot, 10 px, in the bottom left corner (6 px in from each edge, left of
+// the OFF button) while a phone is connected over Bluetooth. On the top
+// layer, so it stays visible on every page and screen.
+#define BLE_INDICATOR_SIZE  10
 #define BLE_INDICATOR_COLOR 0x0060ff
-#define BLE_INDICATOR_MARGIN 5   // px from the left and top edges
+#define BLE_INDICATOR_MARGIN 6   // px from the left and bottom edges
 
 static lv_obj_t * ui_BleIndicator;
 
@@ -1832,7 +1870,8 @@ void ui_set_ble_indicator(bool visible)
         ui_BleIndicator = lv_obj_create(lv_layer_top());
         lv_obj_remove_style_all(ui_BleIndicator);
         lv_obj_set_size(ui_BleIndicator, BLE_INDICATOR_SIZE, BLE_INDICATOR_SIZE);
-        lv_obj_align(ui_BleIndicator, LV_ALIGN_TOP_LEFT, BLE_INDICATOR_MARGIN, BLE_INDICATOR_MARGIN);
+        lv_obj_align(ui_BleIndicator, LV_ALIGN_BOTTOM_LEFT, BLE_INDICATOR_MARGIN, -BLE_INDICATOR_MARGIN);
+        lv_obj_set_style_radius(ui_BleIndicator, LV_RADIUS_CIRCLE, LV_PART_MAIN);
         lv_obj_set_style_bg_color(ui_BleIndicator, lv_color_hex(BLE_INDICATOR_COLOR), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(ui_BleIndicator, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(ui_BleIndicator, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -1853,6 +1892,176 @@ static lv_obj_t * page_screen(int page)
     return ui_Screen1;
 }
 
+// ---- Top bar: mode tabs -------------------------------------------------------
+// Extract / Power / Profile at the top left (the modes shown in the settings),
+// the current one in the accent colour. Tapping one goes to it, as a swipe.
+
+static void go_to_page(int page);
+
+static void update_mode_tabs(void)
+{
+    int x = 4;
+    for(int i = 0; i < PAGE_COUNT; i++) {
+        if(!(modesShown & (1 << i))) {
+            lv_obj_add_flag(ui_ModeTabs[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_clear_flag(ui_ModeTabs[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(ui_ModeTabs[i], LV_ALIGN_TOP_LEFT, x, 3);
+        x += 84;
+        lv_obj_set_style_bg_color(ui_ModeTabs[i], i == currentPage ? lv_color_hex(color) : lv_palette_main(LV_PALETTE_GREY),
+                                  LV_PART_MAIN);
+    }
+}
+
+static void mode_tab_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int page = (int)(intptr_t)lv_event_get_user_data(e);
+    if(page != currentPage && !otaInProgress()) go_to_page(page);
+}
+
+static void create_mode_tabs(void)
+{
+    static const char * const names[PAGE_COUNT] = { "Extract", "Power", "Profile" };
+    for(int i = 0; i < PAGE_COUNT; i++) {
+        lv_obj_t * tab = lv_btn_create(ui_Screen1);
+        lv_obj_set_size(tab, 80, 34);
+        lv_obj_add_event_cb(tab, mode_tab_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t * label = lv_label_create(tab);
+        lv_label_set_text(label, names[i]);
+        lv_obj_center(label);
+        ui_ModeTabs[i] = tab;
+    }
+    update_mode_tabs();
+}
+
+// The middle and right bottom buttons (PREHEAT, EXTRACT / START): filled
+// for the next step, outlined for one that is possible but not next, greyed
+// and disabled for one that cannot be used now.
+
+static void set_action_state(lv_obj_t * button, int state)
+{
+    if(state == ACTION_DISABLED) lv_obj_add_state(button, LV_STATE_DISABLED);
+    else lv_obj_clear_state(button, LV_STATE_DISABLED);
+    bool outlined = state == ACTION_OUTLINED;
+    lv_obj_set_style_bg_opa(button, outlined ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(button, outlined ? 2 : 0, LV_PART_MAIN);
+    lv_obj_set_style_border_color(button, lv_color_hex(color), LV_PART_MAIN);
+}
+
+void ui_set_action_buttons(int preheat, int main)
+{
+    if(preheat != actionPreheat) set_action_state(ui_Button2, preheat);
+    if(main != actionMain) set_action_state(ui_Button3, main);
+    actionPreheat = preheat;
+    actionMain = main;
+}
+
+static void show_extract_targets(void)
+{
+    for(int i = 0; i < 2; i++) {
+        bool selected = i == extractTarget;
+        lv_obj_set_style_text_color(ui_TargetRowName[i], selected ? lv_color_hex(color) : lv_palette_main(LV_PALETTE_GREY),
+                                    LV_PART_MAIN);
+        lv_obj_set_style_text_color(ui_TargetRowValue[i], selected ? lv_color_white() : lv_palette_main(LV_PALETTE_GREY),
+                                    LV_PART_MAIN);
+    }
+}
+
+void ui_select_extract_target(int which)
+{
+    extractTarget = which ? 1 : 0;
+    show_extract_targets();
+}
+
+int ui_extract_target(void)
+{
+    return extractTarget;
+}
+
+void ui_set_extract_targets(const char * preheat, const char * extract, const char * pressure)
+{
+    lv_label_set_text(ui_TargetRowValue[0], preheat);
+    lv_label_set_text(ui_TargetRowValue[1], extract);
+    lv_label_set_text(ui_TargetPressure, pressure);
+}
+
+// Tap on a row (its name or value): + / - change that target. Long press:
+// save both targets.
+static void target_row_event(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_SHORT_CLICKED) {
+        beep();
+        ui_select_extract_target((int)(intptr_t)lv_event_get_user_data(e));
+    }
+    else if(code == LV_EVENT_LONG_PRESSED) {
+        beepDouble();
+        saveTargetTemp(NULL);
+    }
+}
+
+void setStateLabel(const char * text, uint32_t rgb)
+{
+    lv_label_set_text(ui_StateLabel, text);
+    lv_obj_set_style_text_color(ui_StateLabel, lv_color_hex(rgb), LV_PART_MAIN);
+}
+
+// Labels by page. Extract / Power: the target (big), the state line and the
+// info line in the right column. Profile: on the right which profile (letter,
+// name, details: duration and temperatures, or the target while it runs, and
+// the adjustment), on the left what happens now (graph, temperature, state).
+static void layout_labels(int page)
+{
+    bool profile = page == PAGE_PROFILE;
+    bool power = page == PAGE_POWER;
+    // Manual power: one wide START / STOP button (no OFF), no pressure; the
+    // temperature in the middle of the space the two used.
+    if(power) lv_obj_add_flag(ui_Button1, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(ui_Button1, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(ui_Button3, power ? 300 : 100, power ? 56 : 50);
+    lv_obj_align(ui_Button3, LV_ALIGN_CENTER, power ? 0 : 155, power ? 104 : 107);
+    lv_obj_align(ui_CurrentTemp, LV_ALIGN_CENTER, -100, power ? -28 : 5);
+    // Extract page: the ambient pressure, small, at the left of the bottom
+    // left row (the graph is where it was).
+    lv_obj_set_style_text_font(ui_CurrentPressure, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(ui_CurrentPressure, LV_ALIGN_TOP_LEFT, 16, 196);
+    // Extract page: the two target rows instead of the single target.
+    bool extract = page == PAGE_EXTRACT;
+    if(extract) lv_obj_add_flag(ui_TargetTemp, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(ui_TargetTemp, LV_OBJ_FLAG_HIDDEN);
+    if(ui_TargetPressure) {
+        if(extract) lv_obj_clear_flag(ui_TargetPressure, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(ui_TargetPressure, LV_OBJ_FLAG_HIDDEN);
+    }
+    for(int i = 0; ui_TargetRowName[0] && i < 2; i++) {
+        if(extract) {
+            lv_obj_clear_flag(ui_TargetRowName[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(ui_TargetRowValue[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_add_flag(ui_TargetRowName[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ui_TargetRowValue[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    lv_obj_align(ui_TargetTemp, LV_ALIGN_CENTER, 85, profile ? -85 : -62);
+    lv_obj_set_width(ui_ExtraInfo, profile ? 160 : LV_SIZE_CONTENT);
+    lv_obj_align(ui_ExtraInfo, LV_ALIGN_CENTER, profile ? 85 : 95, profile ? -42 : 32);
+    // Profile details, one item per line: centred under the slot letter and
+    // name, and level with the gap between the temperature and the state
+    // line on the left (whatever the number of lines).
+    lv_obj_set_width(ui_ProfileStatus, 220);
+    lv_obj_align(ui_ProfileStatus, LV_ALIGN_CENTER, 85, 28);
+    // Extract page: the state on the bottom left row, right of the ambient
+    // pressure; the info under the two target rows.
+    if(ui_StateLabel) {
+        if(page == PAGE_EXTRACT) lv_obj_align(ui_StateLabel, LV_ALIGN_TOP_LEFT, 108, 196);
+        else lv_obj_align(ui_StateLabel, LV_ALIGN_CENTER, profile ? -100 : 95, profile ? 52 : 5);
+    }
+    if(page == PAGE_EXTRACT) lv_obj_align(ui_ExtraInfo, LV_ALIGN_CENTER, 85, 67);
+}
+
 // Moves the main screen's widgets onto the page's screen object and sets the
 // buttons of that page; the caller loads the screen.
 static void move_to_page(int page)
@@ -1869,16 +2078,19 @@ static void move_to_page(int page)
     // PREHEAT only on the extract page.
     if(page != PAGE_EXTRACT) lv_obj_add_flag(ui_Button2, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(ui_Button2, LV_OBJ_FLAG_HIDDEN);
-    // In its place on the profile page: target and mode.
+    // Profile page: the profile's details (layout_labels).
     if(page != PAGE_PROFILE) lv_obj_add_flag(ui_ProfileStatus, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(ui_ProfileStatus, LV_OBJ_FLAG_HIDDEN);
-    // The profile graph takes the pressure's place (ui_update_profile_graph).
-    if(page == PAGE_PROFILE) lv_obj_add_flag(ui_CurrentPressure, LV_OBJ_FLAG_HIDDEN);
+    // The profile graph takes the pressure's place (ui_update_profile_graph);
+    // manual power shows none.
+    if(page == PAGE_PROFILE || page == PAGE_POWER) lv_obj_add_flag(ui_CurrentPressure, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(ui_CurrentPressure, LV_OBJ_FLAG_HIDDEN);
     // + / - change a value; on the profile page they go through the saved
     // brews, so arrows.
     lv_label_set_text(ui_Label6, page == PAGE_PROFILE ? LV_SYMBOL_UP : "+");
     lv_label_set_text(ui_Label7, page == PAGE_PROFILE ? LV_SYMBOL_DOWN : "-");
+    layout_labels(page);
+    if(ui_ModeTabs[0]) update_mode_tabs();
 }
 
 // direction +1 = next page, -1 = previous one, skipping the modes hidden in
@@ -1899,10 +2111,21 @@ static void switch_page(int direction, lv_scr_load_anim_t anim)
     lv_scr_load_anim(page_screen(page), anim, PAGE_SLIDE_MS, 0, false);
 }
 
+// A mode tab: shows its page at once.
+static void go_to_page(int page)
+{
+    beep();
+    mokaSwitchOff(NULL);
+    move_to_page(page);
+    // A tap: straight to it (only a swipe slides, following the finger).
+    lv_disp_load_scr(page_screen(page));
+}
+
 // After the modes shown changed: off a page that is now hidden, to the boot
 // mode (which is always shown), stopping the moka as a swipe does.
 static void leave_hidden_page(void)
 {
+    update_mode_tabs();
     if(modesShown & (1 << currentPage)) return;
     mokaSwitchOff(NULL);
     move_to_page(bootPage);
@@ -2140,9 +2363,10 @@ void ui_Screen1_screen_init(void)
     ui_ProfileStatus = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_ProfileStatus, LV_SIZE_CONTENT);   /// 1
     lv_obj_set_height(ui_ProfileStatus, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_ProfileStatus, 0);
-    lv_obj_set_y(ui_ProfileStatus, 108);
-    lv_obj_set_align(ui_ProfileStatus, LV_ALIGN_CENTER);
+    lv_obj_align(ui_ProfileStatus, LV_ALIGN_CENTER, 85, 0);
+    // Wrap, not dots: LVGL places the dots by the label's previous height,
+    // which cut multi-line details down to the lines the last text had.
+    lv_label_set_long_mode(ui_ProfileStatus, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(ui_ProfileStatus, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_label_set_text(ui_ProfileStatus, "");
     lv_obj_set_style_text_font(ui_ProfileStatus, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -2193,20 +2417,16 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_text_font(ui_ProWeigth, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_TargetTemp = lv_label_create(ui_Screen1);
-    lv_obj_set_width(ui_TargetTemp, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_TargetTemp, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_TargetTemp, 100);
-    lv_obj_set_y(ui_TargetTemp, -40);
-    lv_obj_set_align(ui_TargetTemp, LV_ALIGN_CENTER);
+    lv_obj_set_width(ui_TargetTemp, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_TargetTemp, LV_SIZE_CONTENT);
+    lv_obj_align(ui_TargetTemp, LV_ALIGN_CENTER, 85, -62);
     lv_label_set_text(ui_TargetTemp, "OFF");
     lv_obj_set_style_text_font(ui_TargetTemp, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_Button4 = lv_btn_create(ui_Screen1);
-    lv_obj_set_width(ui_Button4, 100);
-    lv_obj_set_height(ui_Button4, 50);
-    lv_obj_set_x(ui_Button4, 100);
-    lv_obj_set_y(ui_Button4, -110);
-    lv_obj_set_align(ui_Button4, LV_ALIGN_CENTER);
+    // Right of the target value, under the top bar (ui_set_top_bar).
+    lv_obj_set_size(ui_Button4, 64, 46);
+    lv_obj_align(ui_Button4, LV_ALIGN_CENTER, 200, -89);
     lv_obj_add_flag(ui_Button4, LV_OBJ_FLAG_SCROLL_ON_FOCUS);     /// Flags
     lv_obj_clear_flag(ui_Button4, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
     lv_obj_set_style_bg_color(ui_Button4, lv_color_hex(color), LV_STATE_DEFAULT);
@@ -2219,11 +2439,8 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_text_font(ui_Label6, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_Button5 = lv_btn_create(ui_Screen1);
-    lv_obj_set_width(ui_Button5, 100);
-    lv_obj_set_height(ui_Button5, 50);
-    lv_obj_set_x(ui_Button5, 100);
-    lv_obj_set_y(ui_Button5, 30);
-    lv_obj_set_align(ui_Button5, LV_ALIGN_CENTER);
+    lv_obj_set_size(ui_Button5, 64, 46);
+    lv_obj_align(ui_Button5, LV_ALIGN_CENTER, 200, -35);
     lv_obj_add_flag(ui_Button5, LV_OBJ_FLAG_SCROLL_ON_FOCUS);     /// Flags
     lv_obj_clear_flag(ui_Button5, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
     lv_obj_set_style_bg_color(ui_Button5, lv_color_hex(color), LV_STATE_DEFAULT);
@@ -2245,27 +2462,24 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_text_font(ui_CurrentPressure, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_ExtraInfo = lv_label_create(ui_Screen1);
-    lv_obj_set_width(ui_ExtraInfo, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_ExtraInfo, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_ExtraInfo, 100);
-    lv_obj_set_y(ui_ExtraInfo, -10);
-    lv_obj_set_align(ui_ExtraInfo, LV_ALIGN_CENTER);
+    lv_obj_set_width(ui_ExtraInfo, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_ExtraInfo, LV_SIZE_CONTENT);
+    lv_obj_align(ui_ExtraInfo, LV_ALIGN_CENTER, 95, 32);
+    lv_label_set_long_mode(ui_ExtraInfo, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(ui_ExtraInfo, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(ui_ExtraInfo, "");
     lv_obj_set_style_text_font(ui_ExtraInfo, &lv_font_montserrat_18, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_ButtonIP = lv_btn_create(ui_Screen1);
-    // Wide enough for "WiFi 192.168.100.200"; anything longer scrolls.
-    lv_obj_set_width(ui_ButtonIP, 210);
-    lv_obj_set_height(ui_ButtonIP, 25);
-    lv_obj_set_x(ui_ButtonIP, -100);
-    lv_obj_set_y(ui_ButtonIP, -120);
-    lv_obj_set_align(ui_ButtonIP, LV_ALIGN_CENTER);
+    // Top bar, between the mode tabs and the settings button.
+    lv_obj_set_size(ui_ButtonIP, 162, 34);
+    lv_obj_align(ui_ButtonIP, LV_ALIGN_TOP_LEFT, 258, 3);
     lv_obj_add_flag(ui_ButtonIP, LV_OBJ_FLAG_SCROLL_ON_FOCUS);     /// Flags
     lv_obj_clear_flag(ui_ButtonIP, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
     lv_obj_set_style_bg_color(ui_ButtonIP, lv_color_hex(color), LV_STATE_DEFAULT);
 
     ui_CurrentIPLabel = lv_label_create(ui_ButtonIP);
-    lv_obj_set_width(ui_CurrentIPLabel, 196);
+    lv_obj_set_width(ui_CurrentIPLabel, 148);
     lv_label_set_long_mode(ui_CurrentIPLabel, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(ui_CurrentIPLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_height(ui_CurrentIPLabel, LV_SIZE_CONTENT);    /// 1
@@ -2277,8 +2491,8 @@ void ui_Screen1_screen_init(void)
     // Settings (gear): screen, sound, brew and info; long press: firmware
     // update. The gear is a symbol of the built-in font (no image).
     ui_ButtonSettings = lv_btn_create(ui_Screen1);
-    lv_obj_set_size(ui_ButtonSettings, 50, 50);
-    lv_obj_align(ui_ButtonSettings, LV_ALIGN_TOP_RIGHT, -5, 5);
+    lv_obj_set_size(ui_ButtonSettings, 50, 34);
+    lv_obj_align(ui_ButtonSettings, LV_ALIGN_TOP_RIGHT, -4, 3);
     lv_obj_clear_flag(ui_ButtonSettings, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(ui_ButtonSettings, lv_color_hex(color), LV_STATE_DEFAULT);
     lv_obj_t * ui_LabelSettings = lv_label_create(ui_ButtonSettings);
@@ -2289,6 +2503,46 @@ void ui_Screen1_screen_init(void)
 
     create_settings_panel();
     create_profile_graph();
+    create_mode_tabs();
+    // State of the moka, in its colour (setStateLabel), above the info line.
+    ui_StateLabel = lv_label_create(ui_Screen1);
+    lv_obj_set_style_text_font(ui_StateLabel, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(ui_StateLabel, LV_ALIGN_CENTER, 95, 5);
+    lv_label_set_text(ui_StateLabel, "");
+    // Disabled PREHEAT / EXTRACT / START (ui_set_action_buttons): grey.
+    lv_obj_t * actionButtons[] = { ui_Button2, ui_Button3 };
+    for(int i = 0; i < 2; i++) {
+        lv_obj_set_style_bg_color(actionButtons[i], lv_palette_main(LV_PALETTE_GREY), LV_STATE_DISABLED);
+        lv_obj_set_style_text_color(actionButtons[i], lv_palette_lighten(LV_PALETTE_GREY, 3), LV_STATE_DISABLED);
+    }
+    // Extract page: "Preheat 96°" / "Extract 106°" rows (ui_set_extract_targets).
+    static const char * const rowNames[2] = { "Preheat", "Extract" };
+    for(int i = 0; i < 2; i++) {
+        ui_TargetRowName[i] = lv_label_create(ui_Screen1);
+        lv_label_set_text(ui_TargetRowName[i], rowNames[i]);
+        // The name above its temperature, both centred in the right column.
+        lv_obj_align(ui_TargetRowName[i], LV_ALIGN_CENTER, 85, -107 + i * 72);
+        ui_TargetRowValue[i] = lv_label_create(ui_Screen1);
+        lv_obj_set_style_text_font(ui_TargetRowValue[i], &lv_font_montserrat_48, LV_PART_MAIN);
+        lv_obj_align(ui_TargetRowValue[i], LV_ALIGN_CENTER, 85, -72 + i * 72);
+        lv_label_set_text(ui_TargetRowValue[i], "");
+        lv_obj_t * row[2] = { ui_TargetRowName[i], ui_TargetRowValue[i] };
+        for(int k = 0; k < 2; k++) {
+            lv_obj_add_flag(row[k], LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_ext_click_area(row[k], 6);
+            lv_obj_add_event_cb(row[k], target_row_event, LV_EVENT_ALL, (void *)(intptr_t)i);
+        }
+    }
+    // What the extraction target adds to the ambient pressure, under the
+    // target rows.
+    ui_TargetPressure = lv_label_create(ui_Screen1);
+    lv_obj_set_style_text_color(ui_TargetPressure, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
+    lv_obj_align(ui_TargetPressure, LV_ALIGN_CENTER, 95, 45);
+    lv_label_set_text(ui_TargetPressure, "");
+    show_extract_targets();
+    // The bloom and brew times are in the state line now.
+    lv_obj_add_flag(ui_ProTemp, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_ProWeigth, LV_OBJ_FLAG_HIDDEN);
     create_ota_popup();
     lv_timer_create(ota_popup_timer, OTA_POPUP_REFRESH_MS, NULL);
 

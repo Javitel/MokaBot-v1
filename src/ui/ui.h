@@ -130,7 +130,22 @@ void setProWeigth(const char * text);
 void setExtractButtonLabel(const char * text);
 // Profile page, where PREHEAT is on the extract page: target and mode.
 void setProfileStatusLabel(const char * text);
-// Blue 5x5 px square (top left, 5 px in) shown while a phone is connected over Bluetooth.
+// The bottom PREHEAT and EXTRACT / START buttons: ACTION_DISABLED (greyed),
+// ACTION_OUTLINED (possible, not next) or ACTION_FILLED (the next step).
+#define ACTION_DISABLED 0
+#define ACTION_OUTLINED 1
+#define ACTION_FILLED   2
+void ui_set_action_buttons(int preheat, int main);
+// Extract page: the preheat and extraction targets, one row each; + / -
+// change the selected one (0 preheat, 1 extraction; a tap on a row selects
+// it, starting a preheat or an extraction selects its own).
+// pressure: what the extraction target adds to the ambient pressure.
+void ui_set_extract_targets(const char * preheat, const char * extract, const char * pressure);
+void ui_select_extract_target(int which);
+int ui_extract_target(void);
+// State line under the target (OFF, PREHEATING, BLOOM 0:25...), in its colour.
+void setStateLabel(const char * text, uint32_t rgb);
+// Blue 10 px dot (bottom left, 6 px in) shown while a phone is connected over Bluetooth.
 void ui_set_ble_indicator(bool visible);
 // Bluetooth pairing PIN in a box in the middle of the screen; 0 hides it.
 void ui_set_ble_pin(uint32_t pin);

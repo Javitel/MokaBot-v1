@@ -43,14 +43,14 @@ void manualBloomPhase(lv_event_t * e)
 	setManualBloomTime(300.0);
 }
 
-// Adjusts the target of the current mode (heating or boiling) by delta C.
+// Adjusts the target selected on the extract page by delta C: preheat or
+// extraction (also while OFF, before starting).
 static void adjustTargetTemp(float delta)
 {
-	int status = getMokaStatus();
-	if(status == 1){
+	if(ui_extract_target() == 0){
 		setTargetHeatingTemp(getTargetHeatingTemp() + delta);
 	}
-	else if(status == 2){
+	else{
 		setTargetBoilingTemp(getTargetBoilingTemp() + delta);
 	}
 }
@@ -65,13 +65,11 @@ void increaseTargetTemp(lv_event_t * e)
 	adjustTargetTemp(1.0f);
 }
 
+// Saves both targets, preheat and extraction (long press on a target row of
+// the extract page), so they are the ones after a restart.
 void saveTargetTemp(lv_event_t * e){
-	if(getMokaStatus() == 1){
-		saveTargetHeatingTemp(getTargetHeatingTemp());
-	}
-	if(getMokaStatus() == 2){
-		saveTargetBoilingTemp(getTargetBoilingTemp());
-	}
+	saveTargetHeatingTemp(getTargetHeatingTemp());
+	saveTargetBoilingTemp(getTargetBoilingTemp());
 }
 
 // void resetWiFiSettings(lv_event_t * e){

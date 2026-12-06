@@ -81,6 +81,12 @@ bool brewProfileNeedsPreheat(int index);
 bool brewProfileStart(int index);
 // Seconds since the running profile started, -1 when none is running.
 int brewProfileElapsed(void);
+// Seconds since the running extraction or manual power run started, -1 when
+// none is running.
+int brewHistoryRunSeconds(void);
+// The current (or last) brew as BREW_CURVE_POINTS points over its duration:
+// targets and temperatures (C, NAN = none). 0 when nothing was recorded.
+int brewHistoryCurve(float *targets, float *temps);
 
 // ---- Saved brews: slots A, B and C (files in the SPIFFS partition) ----
 // Result of brewHistorySaveSlot().

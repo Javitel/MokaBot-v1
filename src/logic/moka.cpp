@@ -2,6 +2,7 @@
 #include <Wire.h> 
 //#include <Adafruit_ADS1X15.h>
 #include "ADS1X15.h"
+#include "esp_task_wdt.h"
 #include <AutoPID.h>
 #include "moka.hpp"
 #include <Preferences.h>
@@ -14,6 +15,15 @@
 const int RelayActivationValue = HIGH;
 //const int pinDataDQ = 33;
 const int pinHeater = PIN_HEATER;
+
+// The heater output. Boards with a second heater pin (PIN_HEATER_2) switch
+// both together, so either wiring works.
+static void heaterWrite(int level){
+  digitalWrite(pinHeater, level);
+#ifdef PIN_HEATER_2
+  digitalWrite(PIN_HEATER_2, level);
+#endif
+}
 //const int pinNTC = 27;
 
 boolean running = false;
@@ -511,12 +521,15 @@ static void endBrew(int reason, const char *why){
 //     temperature is not settling by itself (see the trend above: falling,
 //     or braking hard towards a peak, holds the stop; it is checked again
 //     every cycle).
-// "Reached" means crossed from below: after every target change (bloom ->
-// boil, a step of a profile, the target buttons) the temperature has to be
-// below the new target and then rise to it. Lowering the target under the
-// temperature therefore turns rules 2 and 3 off until the boiler has cooled
-// below the new target and come back up to it.
+// "Reached" after every target change (bloom -> boil, a step of a profile,
+// the target buttons): on a step up, the temperature crossing the new target
+// from below; on a step down, staying within the overshoot margin of it for
+// ARM_SETTLE_MS (it has settled there). Until then rules 2 and 3 are off.
 // Rules 1 and 2 are off when lowWaterRatio is 0.
+// After lowering the target: how long the temperature has to stay within
+// the overshoot margin of it before the overshoot stop is armed again.
+#define ARM_SETTLE_MS 20000
+
 static void checkBrewEnd(bool windowDone, double rate, double duty){
   if(windowDone && lowWaterRatio > 0){
     float ratio = waterGainRatio;
@@ -532,15 +545,35 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
       return endBrew(BREW_STOP_LOW_WATER, why);
     }
   }
+  // After a target change the stop is armed again: on a step up once the
+  // temperature crosses the new target from below; on a step down (the
+  // boiler cools, and the PID swings around the new target while it settles,
+  // which a dry boiler cannot cause) once it has stayed within the margin of
+  // the new target for ARM_SETTLE_MS. Invalid readings (-127) count as
+  // neither.
+  static bool stepDown = false;
+  static uint32_t settledSince = 0;
   if(target != reachedTarget){
+    stepDown = !isnan(reachedTarget) && target < reachedTarget;
+    settledSince = 0;
     targetReached = false;
     seenBelowTarget = false;
     reachedTarget = target;
     overshootWindowReset();
   }
   if(!targetReached){
-    if(current < target) seenBelowTarget = true;
-    else if(seenBelowTarget) targetReached = true;   // crossed from below
+    bool valid = current > -50;
+    if(stepDown){
+      if(valid && fabs(current - target) <= overshootMargin){
+        if(settledSince == 0) settledSince = millis() | 1;
+        if(millis() - settledSince >= ARM_SETTLE_MS) targetReached = true;
+      }
+      else settledSince = 0;
+    }
+    else if(valid){
+      if(current < target) seenBelowTarget = true;
+      else if(seenBelowTarget) targetReached = true;   // crossed from below
+    }
   }
   else{
     bool above = current > target + overshootMargin;
@@ -765,11 +798,22 @@ static void selectAdsGain(){
   }
 }
 
+void mokaHeaterOff() {
+  pinMode(pinHeater, OUTPUT);
+#ifdef PIN_HEATER_2
+  pinMode(PIN_HEATER_2, OUTPUT);
+#endif
+  heaterWrite(getrelayStatus(LOW));
+}
+
 void mokaInit() {
 //Wire.setTimeOut(100);
 myPID.setBangBang(12,1);
 pinMode(pinHeater, OUTPUT);
-digitalWrite(pinHeater,getrelayStatus(LOW));
+#ifdef PIN_HEATER_2
+pinMode(PIN_HEATER_2, OUTPUT);
+#endif
+heaterWrite(getrelayStatus(LOW));
 ads.setGain(0);
 ads.setDataRate(7);
 ads.begin();
@@ -790,6 +834,10 @@ static float currentBoilingPoint(){
   float pressure = getCurrentPressure();
   if(pressure > 0) return getBoilingTemp(pressure / 100000);
   return getCalibratedTemp();
+}
+
+float getBoilingPointNow(){
+  return currentBoilingPoint();
 }
 
 // Whole degrees (floored), like the targets set with +/-.
@@ -1047,14 +1095,19 @@ void process(void *param){
   TickType_t xLastWakeTime = xTaskGetTickCount();
 const TickType_t xFrequency = pdMS_TO_TICKS(250);
 BaseType_t xWasDelayed;
+  // Safety net: this loop is what switches the heater off. If it ever stops
+  // for the task watchdog's timeout (5 s), the board restarts, and the heater
+  // is off from the first line of setup() (mokaHeaterOff).
+  esp_task_wdt_add(NULL);
   while(true){
+    esp_task_wdt_reset();
 //vTaskDelay((150) / portTICK_PERIOD_MS);
     //updateCurrentPressure();
      if(current > MAX_SAFE_TEMP){
       // Over-temperature: heater off and moka OFF, in every mode.
       connected=false;
       heaterDuty = 0;
-      digitalWrite(pinHeater,getrelayStatus(LOW));
+      heaterWrite(getrelayStatus(LOW));
       if(mokaStatus != 0){
         Serial.printf("Over-temperature (%.1f C > %.0f C): switching off\n", current, MAX_SAFE_TEMP);
         setMokaStatus(0);
@@ -1063,7 +1116,7 @@ BaseType_t xWasDelayed;
     else if(current <= -127.0 || mokaStatus == 0){
       connected=false;
       heaterDuty = 0;
-      digitalWrite(pinHeater,getrelayStatus(LOW));
+      heaterWrite(getrelayStatus(LOW));
       // Manual power has no temperature control: losing the sensor stops it
       // for good instead of resuming when the reading comes back.
       if(mokaStatus == 3) setMokaStatus(0);
@@ -1073,7 +1126,7 @@ BaseType_t xWasDelayed;
       // (at the current pressure) + manualCutoffAboveBoiling is reached.
       connected=true;
       if(current >= currentBoilingPoint() + manualCutoffAboveBoiling){
-        digitalWrite(pinHeater,getrelayStatus(LOW));
+        heaterWrite(getrelayStatus(LOW));
         setMokaStatus(0);
       }
       else{
@@ -1305,6 +1358,12 @@ double getBloomTargetTime(){
   return bloomCurrentTargetTime;
 }
 
+int getBrewPhase(){
+  if(!brewstart) return BREW_PHASE_HEATING;
+  if(!bloomfinished && bloomCurrentTargetTime > 0) return BREW_PHASE_BLOOM;
+  return BREW_PHASE_EXTRACTING;
+}
+
 double getBloomTime(){
   if(bloomCurrentTargetTime > 0 ){
     return bloomTime;
@@ -1370,10 +1429,10 @@ static void manualPowerUpdate(){
   heaterDuty = manualPowerPercent / 100.0;
   double onTime = timeWindow * manualPowerPercent / 100.0;
   if(onTime > 0){
-    digitalWrite(pinHeater,getrelayStatus(HIGH));
+    heaterWrite(getrelayStatus(HIGH));
     vTaskDelay( pdMS_TO_TICKS( onTime ));
   }
-  digitalWrite(pinHeater,getrelayStatus(LOW));
+  heaterWrite(getrelayStatus(LOW));
   if(timeWindow - onTime > 0){
     vTaskDelay( pdMS_TO_TICKS( timeWindow - onTime ));
   }
@@ -1432,10 +1491,10 @@ static void manualPowerUpdate(){
    if(onTime > timeWindow) onTime = timeWindow;
    heaterDuty = onTime / timeWindow;
     //if(pidValue>0){
-     digitalWrite(pinHeater,getrelayStatus(HIGH));
+     heaterWrite(getrelayStatus(HIGH));
      vTaskDelay( pdMS_TO_TICKS( onTime ));//}
      //if(pidValue<timeWindow){
-      digitalWrite(pinHeater,getrelayStatus(LOW));
+      heaterWrite(getrelayStatus(LOW));
       vTaskDelay( pdMS_TO_TICKS( timeWindow - onTime ));//}
    running = false;
  }

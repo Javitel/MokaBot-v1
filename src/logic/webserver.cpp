@@ -403,7 +403,8 @@ void serverStart(){
 
   if(beginServer()){
     IPAddress localIp = WiFi.localIP();
-    setNetText("WiFi " + localIp.toString());
+    // Just the address: the top bar has little room.
+    setNetText(localIp.toString());
     // http://mokabot.local (our own minimal responder, see mdnsResponder.hpp).
     const uint8_t address[4] = { localIp[0], localIp[1], localIp[2], localIp[3] };
     mdnsResponderStart(getDeviceName(), address);

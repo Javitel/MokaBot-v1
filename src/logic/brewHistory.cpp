@@ -941,6 +941,36 @@ bool brewProfileStart(int index){
   return started;
 }
 
+int brewHistoryCurve(float *targets, float *temps){
+  if(historyMutex == NULL) return 0;
+  for(int k = 0; k < BREW_CURVE_POINTS; k++) targets[k] = temps[k] = NAN;
+  xSemaphoreTake(historyMutex, portMAX_DELAY);
+  long oldest = totalSamples > BREW_HISTORY_CAPACITY ? totalSamples - BREW_HISTORY_CAPACITY : 0;
+  int count = 0;
+  if(totalSamples > oldest){
+    int duration = samples[(totalSamples - 1) % BREW_HISTORY_CAPACITY].seconds;
+    if(duration < 1) duration = 1;
+    for(long i = oldest; i < totalSamples; i++){
+      const BrewSample &sample = samples[i % BREW_HISTORY_CAPACITY];
+      int point = sample.seconds * (BREW_CURVE_POINTS - 1) / duration;
+      if(point >= BREW_CURVE_POINTS) point = BREW_CURVE_POINTS - 1;
+      if(sample.tempDeci != INT16_MIN) temps[point] = sample.tempDeci / 10.0f;
+      if(sample.targetDeci != INT16_MIN) targets[point] = sample.targetDeci / 10.0f;
+    }
+    count = BREW_CURVE_POINTS;
+  }
+  xSemaphoreGive(historyMutex);
+  return count;
+}
+
+int brewHistoryRunSeconds(void){
+  if(historyMutex == NULL) return -1;
+  xSemaphoreTake(historyMutex, portMAX_DELAY);
+  int seconds = sessionActive ? (int)((millis() - sessionStartMs) / 1000) : -1;
+  xSemaphoreGive(historyMutex);
+  return seconds;
+}
+
 int brewProfileElapsed(void){
   if(historyMutex == NULL) return -1;
   xSemaphoreTake(historyMutex, portMAX_DELAY);
