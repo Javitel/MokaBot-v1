@@ -98,6 +98,7 @@ struct BrowserScreen: View {
                 }
         }
         .navigationViewStyle(.stack)   // full width on iPad too
+        .tint(Color(Moka.accent))
         // A brew file opened with the app: the settings page, which shows it
         // ready to import (BrowserView passes it in once loaded).
         .onAppear { showPendingImport() }

@@ -22,6 +22,7 @@
 #include "logic/webserver.hpp"
 #include "logic/brewHistory.hpp"
 #include "logic/bleLink.hpp"
+#include "logic/api.hpp"
 #include "taskCores.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -348,7 +349,12 @@ void calculateLabels(void *param){
     }
     // How the last brew ended (the boiler ran low on water).
     if(!ui_power_page() && status == 0 && getBrewStopReason() != BREW_STOP_NONE){
-      stateText = getBrewStopReason() == BREW_STOP_OVERSHOOT ? "ENDED: overshoot" : "ENDED: low water";
+      switch(getBrewStopReason()){
+        case BREW_STOP_OVERSHOOT:    stateText = "ENDED: overshoot"; break;
+        case BREW_STOP_LOW_WATER:    stateText = "ENDED: low water"; break;
+        case BREW_STOP_PREHEAT_TIME: stateText = "PREHEAT: time limit"; break;
+        default:                     stateText = "ENDED: time limit"; break;
+      }
       stateColor = STATE_ORANGE;
     }
     if(ui_profile_page()){
@@ -418,6 +424,7 @@ void calculateLabels(void *param){
     if(status != lastStatus && (status == 1 || status == 2)) ui_select_extract_target(status == 2);
     if(initCycle || stateText != lastStateText || stateColor != lastStateColor){
       setStateLabel(stateText.c_str(), stateColor);
+      apiSetStateLine(stateText.c_str(), stateColor);
       lastStateText = stateText;
       lastStateColor = stateColor;
     }

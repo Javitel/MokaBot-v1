@@ -119,12 +119,51 @@ static String retrieveData() {
 }
 
 // {"temp":<C>,"pressure":<bar>,"time":<brew seconds>,"status":<moka status>}
+// The screen's state line, copied under a lock: the label task writes it,
+// the web server and Bluetooth tasks read it.
+static portMUX_TYPE stateLineLock = portMUX_INITIALIZER_UNLOCKED;
+static char stateLineText[48] = "OFF";
+static uint32_t stateLineColor = 0x9e9e9e;
+
+void apiSetStateLine(const char *text, uint32_t color) {
+  portENTER_CRITICAL(&stateLineLock);
+  strlcpy(stateLineText, text, sizeof(stateLineText));
+  stateLineColor = color;
+  portEXIT_CRITICAL(&stateLineLock);
+}
+
+// Live readouts of the brew page: temperatures in Celsius, pressures in bar.
 static String retrieveExtractionData() {
+  char state[sizeof(stateLineText)];
+  uint32_t color;
+  portENTER_CRITICAL(&stateLineLock);
+  memcpy(state, stateLineText, sizeof(state));
+  color = stateLineColor;
+  portEXIT_CRITICAL(&stateLineLock);
+
   String json = "{";
   appendJson(json, "temp", getCurrentTemp());
   appendJson(json, "pressure", brewInternalPressure());
+  appendJson(json, "ambient", getCurrentPressure() / 100000, 3);
   appendJson(json, "time", getBrewTime());
   appendJson(json, "status", getMokaStatus());
+  appendJson(json, "phase", getBrewPhase(), 0);
+  appendJson(json, "elapsed", brewHistoryRunSeconds(), 0);
+  // The PID's target now (none while OFF or in manual power), and the two
+  // targets set on the screen's Extract page.
+  float pidShare, iShare;
+  bool paused;
+  appendJson(json, "target", getPidState(&pidShare, &iShare, &paused) ? getPidTarget() : NAN, 2);
+  appendJson(json, "preheatTarget", getTargetHeatingTemp(), 2);
+  appendJson(json, "extractTarget", getTargetBoilingTemp(), 2);
+  // What the extraction target adds to the ambient pressure (as the screen).
+  appendJson(json, "extractOver", getPressureByTemp(getTargetBoilingTemp(), getCalibratedPressure()) -
+                                  getCurrentPressure() / 100000, 3);
+  json += ",\"state\":";
+  appendJsonString(json, state);
+  char hex[24];
+  snprintf(hex, sizeof(hex), ",\"stateColor\":\"#%06lx\"", (unsigned long)color);
+  json += hex;
   json += "}";
   return json;
 }
@@ -150,6 +189,8 @@ static String retrieveSettings() {
   // Celsius; the page shows it in Fahrenheit when the screen uses it.
   appendJson(json, "OvershootMargin", getOvershootMargin());
   appendJson(json, "OvershootSeconds", getOvershootSeconds(), 0);
+  appendJson(json, "PreheatLimit", getPreheatLimit(), 1);
+  appendJson(json, "BrewLimit", getBrewLimit(), 1);
   appendJson(json, "LowWaterRatio", getLowWaterRatio(), 1);
   appendJson(json, "HeaterPower", getHeaterPower(), 0);
   appendJson(json, "PidTuneOffset", getPidTuneOffset(), 1);
@@ -241,6 +282,9 @@ static void applySettings(const ApiArgs &args) {
   if (readArg(args, "OvershootMargin", 0.0, value)) setOvershootMargin(value);
   // Window in seconds, clamped to 0..60 by setOvershootSeconds().
   if (readArg(args, "OvershootSeconds", 0.0, value)) setOvershootSeconds(value);
+  // Minutes; 0 = no limit, otherwise clamped to 1..60.
+  if (readArg(args, "PreheatLimit", 0.0, value)) setPreheatLimit(value);
+  if (readArg(args, "BrewLimit", 0.0, value)) setBrewLimit(value);
   // 0 = off; otherwise clamped to 1.2..5 by setLowWaterRatio().
   if (readArg(args, "LowWaterRatio", 0.0, value)) setLowWaterRatio(value);
   // Clamped to 10..100 % by setHeaterPower().

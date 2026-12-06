@@ -1,7 +1,58 @@
 <resources>
-    <style name="Theme.MokaBot" parent="Theme.AppCompat.DayNight.DarkActionBar">
-        <item name="colorPrimary">#6d4c41</item>
-        <item name="colorPrimaryDark">#4b2c20</item>
-        <item name="colorAccent">#eb9039</item>
+    <!-- Follows the phone's light / dark mode, like the pages (style.css). -->
+    <style name="Theme.MokaBot" parent="Theme.AppCompat.DayNight">
+        <item name="colorPrimary">@color/moka_bg</item>
+        <item name="colorPrimaryDark">@color/moka_bg</item>
+        <item name="colorAccent">@color/moka_accent</item>
+        <item name="android:windowBackground">@color/moka_bg</item>
+        <item name="android:statusBarColor">@color/moka_bg</item>
+        <item name="android:navigationBarColor">@color/moka_bg</item>
+        <item name="android:windowLightStatusBar">@bool/moka_light_bars</item>
+        <item name="android:textColorPrimary">@color/moka_text</item>
+        <item name="android:textColorSecondary">@color/moka_muted</item>
+    </style>
+
+    <!-- Main buttons: filled with the accent colour. -->
+    <style name="MokaButton" parent="Widget.AppCompat.Button.Colored">
+        <item name="android:textColor">@color/moka_on_accent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">52dp</item>
+    </style>
+
+    <!-- Secondary actions: text in the accent colour. -->
+    <style name="MokaLinkButton" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:textColor">@color/moka_accent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+    </style>
+
+    <style name="MokaCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:background">@drawable/card_bg</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:padding">16dp</item>
+    </style>
+
+    <style name="MokaCardTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textColor">@color/moka_muted</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="MokaHint">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/moka_muted</item>
+        <item name="android:textSize">13sp</item>
     </style>
 </resources>

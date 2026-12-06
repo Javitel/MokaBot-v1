@@ -17,37 +17,63 @@ struct ConnectView: View {
     @State private var showChoices = false
 
     var body: some View {
-        NavigationView {
-            Form {
-                Section(footer: Text("Only while the MokaBot's network button shows Bluetooth. The first time, type the PIN shown on the MokaBot's screen. Connects to the last MokaBot used, or lists them when several are in reach.")) {
-                    Button("Connect via Bluetooth") { connectBluetooth(choose: false) }
-                    Button("Choose another device…") { connectBluetooth(choose: true) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 10) {
+                        Circle().fill(Color(Moka.accent)).frame(width: 14, height: 14)
+                        Text("MokaBot").font(.largeTitle.weight(.bold)).foregroundColor(Color(Moka.text))
+                    }
+                    Text("Connect to your MokaBot").foregroundColor(Color(Moka.muted))
                 }
-                Section(footer: Text("The address shown on the MokaBot's network button (e.g. 192.168.1.40), or <name>.local. The IP always works.")) {
+                .padding(.top, 12)
+
+                MokaCard(title: "Bluetooth") {
+                    Button("Connect via Bluetooth") { connectBluetooth(choose: false) }
+                        .buttonStyle(MokaPrimaryButtonStyle())
+                    Button("Choose another device…") { connectBluetooth(choose: true) }
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(Color(Moka.accent))
+                    hint("Only while the MokaBot's network button shows Bluetooth. The first time, type the PIN shown on the MokaBot's screen. Connects to the last MokaBot used, or lists them when several are in reach.")
+                }
+
+                MokaCard(title: "WiFi") {
                     TextField("Address (IP or mokabot.local)", text: $address)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
+                        .foregroundColor(Color(Moka.text))
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(Moka.surface2)))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(Moka.border), lineWidth: 1))
                     Button("Connect via WiFi") { connectWifi() }
+                        .buttonStyle(MokaPrimaryButtonStyle())
+                    hint("The address shown on the MokaBot's network button (e.g. 192.168.1.40), or <name>.local. The IP always works.")
                 }
+
                 if busy || !status.isEmpty || !model.message.isEmpty {
-                    Section {
-                        HStack {
-                            if busy { ProgressView() }
-                            Text(status.isEmpty ? model.message : status)
-                        }
+                    HStack(alignment: .top, spacing: 10) {
+                        if busy { ProgressView().tint(Color(Moka.accent)) }
+                        Text(status.isEmpty ? model.message : status)
+                            .foregroundColor(Color(Moka.text))
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .disabled(busy)
-            .navigationTitle("MokaBot")
-            .confirmationDialog("Choose your MokaBot", isPresented: $showChoices, titleVisibility: .visible) {
-                ForEach(choices) { device in
-                    Button(label(for: device)) { openBluetooth(device) }
-                }
+            .padding(20)
+        }
+        .background(Color(Moka.bg).ignoresSafeArea())
+        .disabled(busy)
+        .confirmationDialog("Choose your MokaBot", isPresented: $showChoices, titleVisibility: .visible) {
+            ForEach(choices) { device in
+                Button(label(for: device)) { openBluetooth(device) }
             }
         }
-        .navigationViewStyle(.stack)
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundColor(Color(Moka.muted))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func label(for device: FoundDevice) -> String {

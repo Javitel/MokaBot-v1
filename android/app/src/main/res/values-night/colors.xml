@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark palette, as the web pages' style.css. -->
+<resources>
+    <color name="moka_bg">#121010</color>
+    <color name="moka_surface">#1C1916</color>
+    <color name="moka_surface_2">#26221E</color>
+    <color name="moka_border">#36302A</color>
+    <color name="moka_text">#F2EDE8</color>
+    <color name="moka_muted">#A39A92</color>
+</resources>

@@ -41,3 +41,8 @@ extern const char *const API_POST_PATHS[];
 // /brewImport uses it).
 bool apiHandle(const String &method, const String &path, const ApiArgs &args,
                const String &body, ApiResponse &out);
+
+// The screen's state line ("EXTRACTING 1:20", "READY"...) and its colour
+// (0xRRGGBB), set by the screen's label task whenever it changes, so /brewInfo
+// shows the web pages exactly what the screen shows.
+void apiSetStateLine(const char *text, uint32_t color);

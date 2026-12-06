@@ -97,7 +97,8 @@ See [Profiles](profiles.md#saving-a-brew).
 ## Automatic stops
 
 An extraction (normal or replayed) ends by itself when the boiler is running out of
-water. The state line then reads **ENDED: overshoot** or **ENDED: low water**.
+water. The state line then reads **ENDED: overshoot** or **ENDED: low water**. Preheats
+and extractions also have a [time limit](#time-limits-on-by-default).
 
 ### Overshoot (on by default)
 
@@ -114,6 +115,14 @@ What it ignores, so a normal brew isn't stopped:
 | **The climb to a new, higher target** | The stop arms only once the temperature crosses the new target from below. |
 | **Lowering the target** | The stop re-arms only after the temperature has stayed within the margin of the new target for 20 s: the PID swings while it settles, and that isn't a dry boiler. |
 | **Coasting past a target** | If the temperature is falling, or braking hard towards a peak, the stop waits (it fits a curve to the last 20 s). |
+
+### Time limits (on by default)
+
+A preheat or an extraction that has run for **5 minutes** (counted from PREHEAT /
+EXTRACT) switches the moka off; the state line then reads **PREHEAT: time limit** or
+**ENDED: time limit**. Each limit is set on the settings page (Brew → Time limits),
+from 1 to 60 minutes, or 0 for none. Profile replays end at their saved length instead,
+and the boiling point calibration has its own 5-minute limit.
 
 ### Low water (experimental, off by default)
 
@@ -132,6 +141,8 @@ Independently of the brew, the firmware switches the heater off:
 - **Probe disconnected:** no valid reading (the screen shows *DISC.*). Power mode stops
   for good rather than resuming when the reading comes back.
 - **Power mode cut-off:** at the boiling point plus the cut-off (3 °C by default).
+- **Time limits:** a preheat or an extraction stops after 5 minutes by default (see
+  [above](#time-limits-on-by-default)).
 - **At boot:** the heater pin is switched off as the very first thing, before anything
   else starts.
 - **A stuck control loop:** the loop that drives the heater is watched; if it ever

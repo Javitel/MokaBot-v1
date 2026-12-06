@@ -27,6 +27,8 @@ targets:
         buildPhase: resources
       - path: ../data/settings.html
         buildPhase: resources
+      - path: ../data/style.css
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mokabot.app

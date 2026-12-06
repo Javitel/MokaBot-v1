@@ -5,6 +5,10 @@
 The MokaBot serves its own pages over Wi-Fi. The Android and iOS apps show the same
 pages, over Wi-Fi or Bluetooth.
 
+The pages are dark like the device's screen, and light when the phone or computer is
+in light mode. Their accent colour is the screen's theme colour (Settings → Display).
+A top bar links the Brew, Settings and Debug pages; the apps use their own menu instead.
+
 - [Brew page](#brew-page)
 - [Settings page](#settings-page)
 - [Debug page](#debug-page)
@@ -17,30 +21,36 @@ pages, over Wi-Fi or Bluetooth.
 
 `http://mokabot.local/`
 
+- **Live readouts:** the same state line as the screen (e.g. *EXTRACTING 3:01*, in its
+  colour), the temperature, the target (with the preheat and extraction targets), the
+  pressure over ambient (with the extraction target's) and the ambient pressure.
+  Temperatures in °C or °F and with or without decimals, as set for the screen.
 - **Live chart** (Chart.js) of the temperature, the pressure and the target. The line
-  colours can be changed and are remembered by the browser.
+  colours (under *Line colours*) can be changed and are remembered by the browser.
 - **The whole brew:** the history is recorded on the device, so the full curve shows
   even when the page is opened halfway through.
 - **Replayed profiles:** the profile's recorded curves are drawn underneath, as dotted,
   half-transparent lines of the same colours.
-- **Saving:** once the moka is OFF, *Save to A / B / C* saves the finished brew, with
-  an optional name. See [Profiles](profiles.md).
+- **Saving:** once the moka is OFF, tapping slot *A*, *B* or *C* saves the finished
+  brew there, with an optional name. Each slot shows what it holds. See
+  [Profiles](profiles.md).
 
 ## Settings page
 
-`http://mokabot.local/settings`. Fields load from the device; **Save settings** sends
-them back.
+`http://mokabot.local/settings`. Fields load from the device; **Save settings** (at the
+bottom of the window) sends every tab back.
 
 | Tab | Sections | What you set |
 |---|---|---|
 | **Brew** | Brew | Bloom time and offset, preheat limit, overshoot stop (margin and window), low water stop, heater power for preheat and extraction. |
+| | Time limits | Maximum preheat and extraction time (5 minutes by default, 0 = none). |
 | | Manual power | The cut-off above the boiling point. |
 | | Saved brews | Download, import, delete, rename and adjust the profiles (A, B, C). |
 | **Heating** | PID controller | P, I, D; *Reset PID to defaults*; the PID calibration. See [Tuning](tuning.md#pid). |
 | | Thermistor | NTC type (50K, 100K B3950, 1K B3950), the divider resistor, the Steinhart–Hart coefficients. See [Tuning](tuning.md#thermistor). |
-| **Display** | Display | °C / °F, decimals. |
+| **Display** | Units | °C / °F, decimals. |
 | | Screen, Sound, Modes | Backlight; volume and beep tone; default brewing mode and the modes shown (the same as the [settings panel](screen.md#settings-panel)). |
-| | Screen Theme Color | The button colour (colour picker, hex or RGB). |
+| | Screen theme colour | The button colour (colour picker, hex or RGB), also the pages' and app's accent. |
 | **Network** | Network | Device name (its `.local` address), Wi-Fi network and password. |
 | | MQTT | Broker URL. |
 | **Firmware** | Firmware update | The folder OTA updates come from (the check itself is a long press on the gear on the screen). |

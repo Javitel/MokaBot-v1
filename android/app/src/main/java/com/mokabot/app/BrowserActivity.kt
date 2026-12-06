@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +72,8 @@ class BrowserActivity : AppCompatActivity() {
         current.onDisconnected = { runOnUiThread { connectionLost() } }
 
         webView = findViewById(R.id.webView)
+        // The pages' background while a page loads (no white flash).
+        webView.setBackgroundColor(ContextCompat.getColor(this, R.color.moka_bg))
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true   // the brew page keeps line colours there
         webView.addJavascriptInterface(Bridge(), "MokaBridge")
@@ -222,6 +225,7 @@ class BrowserActivity : AppCompatActivity() {
                     "/app/", "/app/brew", "/app/brew.html" -> page("pages/brew.html")
                     "/app/settings", "/app/settings.html" -> page("pages/settings.html")
                     "/app/bridge.js" -> asset("app/bridge.js", "text/javascript")
+                    "/app/style.css" -> asset("pages/style.css", "text/css")
                     else -> WebResourceResponse("text/plain", "utf-8", 404, "Not found", null,
                         ByteArrayInputStream(ByteArray(0)))
                 }

@@ -1106,7 +1106,7 @@ static void create_profile_list(void)
 
         lv_obj_t * letter = lv_label_create(card);
         lv_label_set_text_fmt(letter, "%c", 'A' + i);
-        lv_obj_set_style_text_font(letter, &lv_font_montserrat_48, LV_PART_MAIN);
+        lv_obj_set_style_text_font(letter, &ui_font_montserrat_48, LV_PART_MAIN);
         lv_obj_align(letter, LV_ALIGN_LEFT_MID, 0, 0);
         ui_ProfileCardName[i] = lv_label_create(card);
         lv_obj_set_width(ui_ProfileCardName[i], 196);
@@ -1841,7 +1841,7 @@ void ui_set_ble_pin(uint32_t pin)
         lv_obj_set_style_text_color(title, lv_color_white(), LV_PART_MAIN);
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 0);
         ui_BlePinLabel = lv_label_create(ui_BlePinBox);
-        lv_obj_set_style_text_font(ui_BlePinLabel, &lv_font_montserrat_48, LV_PART_MAIN);
+        lv_obj_set_style_text_font(ui_BlePinLabel, &ui_font_montserrat_48, LV_PART_MAIN);
         lv_obj_set_style_text_color(ui_BlePinLabel, lv_color_white(), LV_PART_MAIN);
         lv_obj_align(ui_BlePinLabel, LV_ALIGN_CENTER, 0, 15);
     }
@@ -2396,7 +2396,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_y(ui_CurrentTemp, 5);
     lv_obj_set_align(ui_CurrentTemp, LV_ALIGN_CENTER);
     lv_label_set_text(ui_CurrentTemp, "DISC.");
-    lv_obj_set_style_text_font(ui_CurrentTemp, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_CurrentTemp, &ui_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_ProTemp = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_ProTemp, LV_SIZE_CONTENT);   /// 1
@@ -2421,7 +2421,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_height(ui_TargetTemp, LV_SIZE_CONTENT);
     lv_obj_align(ui_TargetTemp, LV_ALIGN_CENTER, 85, -62);
     lv_label_set_text(ui_TargetTemp, "OFF");
-    lv_obj_set_style_text_font(ui_TargetTemp, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_TargetTemp, &ui_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_Button4 = lv_btn_create(ui_Screen1);
     // Right of the target value, under the top bar (ui_set_top_bar).
@@ -2436,7 +2436,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_height(ui_Label6, LV_SIZE_CONTENT);    /// 1
     lv_obj_set_align(ui_Label6, LV_ALIGN_CENTER);
     lv_label_set_text(ui_Label6, "+");
-    lv_obj_set_style_text_font(ui_Label6, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_Label6, &ui_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_Button5 = lv_btn_create(ui_Screen1);
     lv_obj_set_size(ui_Button5, 64, 46);
@@ -2450,7 +2450,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_height(ui_Label7, LV_SIZE_CONTENT);    /// 1
     lv_obj_set_align(ui_Label7, LV_ALIGN_CENTER);
     lv_label_set_text(ui_Label7, "-");
-    lv_obj_set_style_text_font(ui_Label7, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_Label7, &ui_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_CurrentPressure = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_CurrentPressure, LV_SIZE_CONTENT);   /// 1
@@ -2459,7 +2459,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_y(ui_CurrentPressure, -60);
     lv_obj_set_align(ui_CurrentPressure, LV_ALIGN_CENTER);
     lv_label_set_text(ui_CurrentPressure, "0.000bar");
-    lv_obj_set_style_text_font(ui_CurrentPressure, &lv_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_CurrentPressure, &ui_font_montserrat_48, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_ExtraInfo = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_ExtraInfo, LV_SIZE_CONTENT);
@@ -2523,7 +2523,7 @@ void ui_Screen1_screen_init(void)
         // The name above its temperature, both centred in the right column.
         lv_obj_align(ui_TargetRowName[i], LV_ALIGN_CENTER, 85, -107 + i * 72);
         ui_TargetRowValue[i] = lv_label_create(ui_Screen1);
-        lv_obj_set_style_text_font(ui_TargetRowValue[i], &lv_font_montserrat_48, LV_PART_MAIN);
+        lv_obj_set_style_text_font(ui_TargetRowValue[i], &ui_font_montserrat_48, LV_PART_MAIN);
         lv_obj_align(ui_TargetRowValue[i], LV_ALIGN_CENTER, 85, -72 + i * 72);
         lv_label_set_text(ui_TargetRowValue[i], "");
         lv_obj_t * row[2] = { ui_TargetRowName[i], ui_TargetRowValue[i] };

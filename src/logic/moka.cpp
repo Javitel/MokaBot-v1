@@ -349,6 +349,22 @@ static bool seenBelowTarget = false;
 static double reachedTarget = NAN;               // target targetReached refers to
 static volatile int brewStopReason = BREW_STOP_NONE;   // why the last extraction ended
 
+// ---- Time limits ----------------------------------------------------------
+// A preheat or an extraction switches the moka OFF after this many minutes
+// (0 = no limit), so a forgotten pot does not keep heating.
+#define TIME_LIMIT_MIN_MINUTES 1.0
+#define TIME_LIMIT_MAX_MINUTES 60.0
+double preheatLimitMinutes = 5;
+double brewLimitMinutes = 5;
+static volatile uint32_t statusSinceMs = 0;   // when the current status started
+
+static double clampTimeLimit(double minutes){
+  if(isnan(minutes) || minutes <= 0) return 0;
+  if(minutes < TIME_LIMIT_MIN_MINUTES) return TIME_LIMIT_MIN_MINUTES;
+  if(minutes > TIME_LIMIT_MAX_MINUTES) return TIME_LIMIT_MAX_MINUTES;
+  return minutes;
+}
+
 // ---- Low water detection --------------------------------------------------
 // The boiler's heat balance: C dT/dt = P u - k (T - Ta), u = heater duty. Less
 // water means a smaller heat capacity C, so the heating gain a = P/C (C/s at
@@ -511,6 +527,20 @@ static void endBrew(int reason, const char *why){
   Serial.printf("Brew ended: %s\n", why);
   setMokaStatus(0);
   brewStopReason = reason;
+}
+
+// Checked every cycle, whatever the temperature reading: a preheat (not the
+// boiling calibration's) or an extraction (not a profile replay, which ends at
+// its saved length) that has run for its limit ends.
+static void checkTimeLimits(){
+  double limit = 0;
+  int reason = BREW_STOP_NONE;
+  if(mokaStatus == 1 && !calibrationHeating){ limit = preheatLimitMinutes; reason = BREW_STOP_PREHEAT_TIME; }
+  else if(mokaStatus == 2 && !profileBrew){ limit = brewLimitMinutes; reason = BREW_STOP_BREW_TIME; }
+  if(limit <= 0 || millis() - statusSinceMs < (uint32_t)(limit * 60000.0)) return;
+  char why[48];
+  snprintf(why, sizeof(why), "%s time limit (%.0f min)", reason == BREW_STOP_PREHEAT_TIME ? "preheat" : "extraction", limit);
+  endBrew(reason, why);
 }
 
 // End of an extraction (normal or profile), checked after each PID window:
@@ -734,6 +764,8 @@ void recoverBrewSettings(){
   overshootMargin = clampOvershootMargin(MokaPreferences.getFloat("overshoot", overshootMargin));
   if(fabs(overshootMargin - OVERSHOOT_MARGIN_OLD_DEFAULT) < 0.01) overshootMargin = 0.5;
   overshootSeconds = clampOvershootSeconds(MokaPreferences.getFloat("overshootSec", overshootSeconds));
+  preheatLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("preheatLimit", preheatLimitMinutes));
+  brewLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("brewLimit", brewLimitMinutes));
   lowWaterRatio = clampLowWaterRatio(MokaPreferences.getFloat("lowWaterRatio", lowWaterRatio));
   heaterPower = clampHeaterPower(MokaPreferences.getFloat("heaterPower", heaterPower));
   pidTuneOffset = clampPidTuneOffset(MokaPreferences.getFloat("pidTuneOffset", pidTuneOffset));
@@ -1101,6 +1133,7 @@ BaseType_t xWasDelayed;
   esp_task_wdt_add(NULL);
   while(true){
     esp_task_wdt_reset();
+    checkTimeLimits();
 //vTaskDelay((150) / portTICK_PERIOD_MS);
     //updateCurrentPressure();
      if(current > MAX_SAFE_TEMP){
@@ -1279,6 +1312,28 @@ double getOvershootSeconds(){
   return overshootSeconds;
 }
 
+void setPreheatLimit(double minutes){
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    preheatLimitMinutes = clampTimeLimit(minutes);
+    MokaPreferences.putFloat("preheatLimit", preheatLimitMinutes);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+double getPreheatLimit(){
+  return preheatLimitMinutes;
+}
+
+void setBrewLimit(double minutes){
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    brewLimitMinutes = clampTimeLimit(minutes);
+    MokaPreferences.putFloat("brewLimit", brewLimitMinutes);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+double getBrewLimit(){
+  return brewLimitMinutes;
+}
+
 int getBrewStopReason(){
   return brewStopReason;
 }
@@ -1340,6 +1395,8 @@ void calibrationHeatingOn(){
 
 void calibrationHeatingOff(){
   calibrationHeating = false;
+  // The preheat that follows gets its whole time limit.
+  statusSinceMs = millis();
 }
 
 bool isCalibrationHeating(){
@@ -1601,6 +1658,7 @@ void setMokaStatus(int status){
   // A brew starts with a clean PID (see pidClearPending).
   if(mokaStatus == 0 && status != 0) pidClearPending = true;
   mokaStatus = status;
+  statusSinceMs = millis();   // time limits count from here (PREHEAT / EXTRACT)
   // Any status change ends a profile brew or a calibration (profileBrewOn
   // and calibrationHeatingOn set them again).
   profileBrew = false;

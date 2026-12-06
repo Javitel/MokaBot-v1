@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">MokaBot</string>
     <string name="connect_title">Connect to your MokaBot</string>
+    <string name="section_bluetooth">Bluetooth</string>
+    <string name="section_wifi">WiFi</string>
     <string name="connect_bluetooth">Connect via Bluetooth</string>
     <string name="bluetooth_hint">Only while the MokaBot\'s network button shows Bluetooth. The first time, type the PIN shown on the MokaBot\'s screen. Connects to the last MokaBot used, or lists them when several are in reach.</string>
     <string name="choose_device">Choose another device…</string>

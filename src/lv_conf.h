@@ -373,7 +373,7 @@
 #define LV_FONT_MONTSERRAT_42 0
 #define LV_FONT_MONTSERRAT_44 0
 #define LV_FONT_MONTSERRAT_46 0
-#define LV_FONT_MONTSERRAT_48 1
+#define LV_FONT_MONTSERRAT_48 0  /* replaced by ui_font_montserrat_48 (below) */
 
 /*Demonstrate special features*/
 #define LV_FONT_MONTSERRAT_12_SUBPX      0
@@ -388,7 +388,10 @@
 /*Optionally declare custom fonts here.
  *You can use these fonts as default font too and they will be available globally.
  *E.g. #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)*/
-#define LV_FONT_CUSTOM_DECLARE
+/* ui_font_montserrat_48 (src/ui/ui_font_montserrat_48.c): LVGL's Montserrat 48
+ * with only the icons the screen shows at that size (tools/subset-font-48.py),
+ * 55 KB less flash than the built-in one. */
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(ui_font_montserrat_48)
 
 /*Always set a default font*/
 #define LV_FONT_DEFAULT &lv_font_montserrat_18

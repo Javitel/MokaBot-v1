@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light palette, as the web pages' style.css in light mode; values-night has
+     the dark one (the default look, like the MokaBot's screen). -->
+<resources>
+    <color name="moka_bg">#F5F1EC</color>
+    <color name="moka_surface">#FFFFFF</color>
+    <color name="moka_surface_2">#F1EBE5</color>
+    <color name="moka_border">#E3DAD1</color>
+    <color name="moka_text">#2A221D</color>
+    <color name="moka_muted">#776B62</color>
+    <color name="moka_accent">#EB9039</color>
+    <color name="moka_on_accent">#1A1410</color>
+</resources>

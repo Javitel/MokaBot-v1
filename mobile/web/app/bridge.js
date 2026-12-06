@@ -3,6 +3,9 @@
 // the MokaBot through the app (WiFi or Bluetooth), saves their downloads with
 // the system's file dialog and hides what the apps cannot do.
 (function () {
+  // The pages hide their own top bar (the apps have a menu) and debug link.
+  document.documentElement.classList.add("in-app");
+
   // The app side: Android's MokaBridge object or iOS's message handler.
   var native = window.MokaBridge ? {
     request: function (id, method, target, body) { MokaBridge.request(id, method, target, body); },
@@ -95,9 +98,9 @@
     var upload = document.getElementById("firmwareUpload");
     var fieldset = upload && upload.closest("fieldset");
     if (fieldset) {
-      fieldset.innerHTML = "<legend>Upload firmware</legend>" +
-        "Not available in the app: update over WiFi with OTA (long press the colour " +
-        "button on the screen) or from the settings page in a browser.";
+      fieldset.innerHTML = "<legend>Upload firmware</legend><p class=\"hint\">" +
+        "Not available in the app: update over WiFi with OTA (long press the gear " +
+        "button on the screen) or from the settings page in a browser.</p>";
     }
   });
 })();

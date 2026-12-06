@@ -32,7 +32,7 @@ android {
 
 val copyPages by tasks.registering(Copy::class) {
     from(rootProject.file("../data")) {
-        include("brew.html", "settings.html")
+        include("brew.html", "settings.html", "style.css")
     }
     into(layout.buildDirectory.dir("generated/pages/pages"))
 }

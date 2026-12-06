@@ -40,6 +40,10 @@ struct BrowserView: UIViewRepresentable {
         configuration.setURLSchemeHandler(PageSchemeHandler(), forURLScheme: PageSchemeHandler.scheme)
         configuration.userContentController.add(WeakMessageHandler(context.coordinator), name: "mokaBridge")
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        // The pages' background while a page loads (no white flash).
+        webView.isOpaque = false
+        webView.backgroundColor = Moka.bg
+        webView.scrollView.backgroundColor = Moka.bg
         webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
@@ -187,6 +191,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             (type, data) = ("text/html", page(named: "brew"))
         case "/app/settings", "/app/settings.html":
             (type, data) = ("text/html", page(named: "settings"))
+        case "/app/style.css":
+            let style = Bundle.main.url(forResource: "style", withExtension: "css").flatMap { try? Data(contentsOf: $0) }
+            (type, data) = ("text/css", style ?? Data())
         case let path where path.hasPrefix("/app/") || path.hasPrefix("/vendor/"):
             if let file = webFile(String(path.dropFirst())) {
                 (type, data) = (path.hasSuffix(".js") ? "text/javascript" : "application/octet-stream", file)

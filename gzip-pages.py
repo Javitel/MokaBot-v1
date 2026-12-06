@@ -1,7 +1,7 @@
 # PlatformIO extra script (pre): gzip-compressed copies of the web pages.
 #
-# The device serves data/brew.html, data/index.html and data/settings.html
-# from the firmware (board_build.embed_files in platformio.ini). Embedding them
+# The device serves data/brew.html, data/index.html, data/settings.html and
+# their shared data/style.css from the firmware (board_build.embed_files in platformio.ini). Embedding them
 # gzip-compressed saves ~25 KB of flash; the web server sends them with
 # "Content-Encoding: gzip" and the browser unpacks them. data/ keeps the
 # readable originals (also bundled as they are by the Android app).
@@ -14,7 +14,7 @@ import os
 
 Import("env")
 
-PAGES = ("brew.html", "index.html", "settings.html")
+PAGES = ("brew.html", "index.html", "settings.html", "style.css")
 
 project_dir = env.subst("$PROJECT_DIR")
 output_dir = os.path.join(project_dir, ".pio", "pages")

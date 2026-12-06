@@ -53,7 +53,8 @@ After an extraction ends (at least 30 s long, not itself a replay), a box asks:
 Other ways to save:
 - **On the screen:** the profile list's 💾 button on a slot saves the last finished
   brew there.
-- **On the brew page:** *Save to A / B / C*, with an optional name.
+- **On the brew page:** tap slot *A*, *B* or *C* under *Save as profile*, with an
+  optional name.
 
 ---
 
@@ -104,7 +105,7 @@ the saved adjustment too.
 
 ## Names
 
-- **Giving a name:** on the brew page (the field next to *Save to A / B / C*) or the
+- **Giving a name:** on the brew page (the *Name* field above the slots) or the
   settings page (Brew → Saved brews → *Rename*). Up to 23 bytes.
 - **On the screen:** accented letters show without their accent (the screen font has
   plain ASCII), so *Café* shows as *Cafe*. The web pages and apps show the full name.

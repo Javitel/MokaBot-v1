@@ -54,7 +54,17 @@ double getOvershootSeconds();
 #define BREW_STOP_NONE      0
 #define BREW_STOP_OVERSHOOT 1
 #define BREW_STOP_LOW_WATER 2
+#define BREW_STOP_PREHEAT_TIME 3   // preheat ran for its time limit
+#define BREW_STOP_BREW_TIME    4   // extraction ran for its time limit
 int getBrewStopReason();
+// Time limits (minutes, 0 = none, otherwise 1-60): the moka switches OFF when
+// a preheat or an extraction has run this long, counted from PREHEAT /
+// EXTRACT. Not for profile replays (they end at their saved length), the
+// boiling calibration, the PID calibration or manual power. Saved.
+void setPreheatLimit(double minutes);
+double getPreheatLimit();
+void setBrewLimit(double minutes);
+double getBrewLimit();
 
 // PID calibration (status 4): from water at most 10 C above the room, full
 // power; the heating rate and dead time give P, I and D, refined over three

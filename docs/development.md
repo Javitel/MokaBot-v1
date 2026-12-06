@@ -37,6 +37,19 @@ no filesystem image to upload.
 Each environment sets a `BOARD_*` flag that selects the board's driver in
 `src/devices/` and its pins in `src/devices/boardPins.hpp`.
 
+### Libraries and flash
+
+- **Pinned versions:** every library in `platformio.ini` has an exact version. CI
+  installs fresh copies, so an unpinned library can change between two builds of the
+  same code (a LovyanGFX and NimBLE update once overflowed the WT32's flash). Update
+  them on purpose, for every board at once, and build all boards before a release.
+- **The WT32-SC01 is the tight one:** its app partition is 1,966,080 bytes. Check the
+  `Flash:` line of its build.
+- **The 48 px font** is `src/ui/ui_font_montserrat_48.c`: LVGL's Montserrat 48 with
+  only the icons the screen shows at that size (the ▲ / ▼ arrows), 55 KB smaller than
+  the built-in one. To show another icon at 48 px, add it to `KEEP_ICONS` in
+  `tools/subset-font-48.py` and run the script (see its header).
+
 ## What a build produces
 
 `pio run` copies into `build/`:
@@ -77,7 +90,7 @@ previous release (`.github/app-changes.sh`).
 | `src/logic/` | Brewing (`moka.cpp`: PID, stops, profiles' playback), brew history and saved brews, sensors, web server and API, OTA, Bluetooth link. |
 | `src/devices/` | One driver per board, plus shared display, touch, beep and codec code. `boardPins.hpp` has every board's pins. |
 | `src/ui/` | The LVGL screen (`ui_Screen1.c`: pages, settings panel, profile list…), `ui_images.c` (generated). |
-| `data/` | The web pages: `brew.html` (`/`), `settings.html` (`/settings`), `index.html` (`/debug`). |
+| `data/` | The web pages: `brew.html` (`/`), `settings.html` (`/settings`), `index.html` (`/debug`), and their shared `style.css`. |
 | `android/`, `ios/`, `mobile/` | The apps and the bridge they share. |
 | `lib/` | Bundled libraries (ES8311 codec, Peanut-GB, doomgeneric, Wi-Fi provisioner). |
 | `tools/` | Generators, e.g. `make-boot-logo.py` for the boot logo. |

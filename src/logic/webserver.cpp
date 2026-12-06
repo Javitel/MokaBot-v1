@@ -285,6 +285,8 @@ extern const char brew_html_start[] asm("_binary__pio_pages_brew_html_gz_start")
 extern const char brew_html_end[] asm("_binary__pio_pages_brew_html_gz_end");
 extern const char settings_html_start[] asm("_binary__pio_pages_settings_html_gz_start");
 extern const char settings_html_end[] asm("_binary__pio_pages_settings_html_gz_end");
+extern const char style_css_start[] asm("_binary__pio_pages_style_css_gz_start");
+extern const char style_css_end[] asm("_binary__pio_pages_style_css_gz_end");
 extern const char touch_icon_start[] asm("_binary_data_apple_touch_icon_png_start");
 extern const char touch_icon_end[] asm("_binary_data_apple_touch_icon_png_end");
 
@@ -292,13 +294,13 @@ extern const char touch_icon_end[] asm("_binary_data_apple_touch_icon_png_end");
 // apple-touch-icon and apple-mobile-web-app-* tags).
 static const char WEB_APP_MANIFEST[] =
   "{\"name\":\"MokaBot\",\"short_name\":\"MokaBot\",\"start_url\":\"/\","
-  "\"display\":\"standalone\",\"background_color\":\"#ffffff\",\"theme_color\":\"#6d4c41\","
+  "\"display\":\"standalone\",\"background_color\":\"#121010\",\"theme_color\":\"#121010\","
   "\"icons\":[{\"src\":\"/apple-touch-icon.png\",\"sizes\":\"180x180\",\"type\":\"image/png\"}]}";
 
 // The browser unpacks the page (Content-Encoding: gzip).
-static void sendEmbeddedPage(const char *start, const char *end) {
+static void sendEmbeddedPage(const char *start, const char *end, const char *type = "text/html") {
   server->sendHeader("Content-Encoding", "gzip");
-  server->send_P(200, "text/html", start, end - start);
+  server->send_P(200, type, start, end - start);
 }
 
 void sendIndex() {
@@ -309,6 +311,9 @@ void sendBrew() {
 }
 void sendSettings() {
   sendEmbeddedPage(settings_html_start, settings_html_end);
+}
+static void sendStyle() {
+  sendEmbeddedPage(style_css_start, style_css_end, "text/css");
 }
 static void sendTouchIcon() {
   server->sendHeader("Cache-Control", "max-age=86400");
@@ -397,6 +402,7 @@ void serverStart(){
   for (int k = 0; API_GET_PATHS[k]; k++) server->on(API_GET_PATHS[k], HTTP_GET, handleApi);
   for (int k = 0; API_POST_PATHS[k]; k++) server->on(API_POST_PATHS[k], HTTP_POST, handleApi);
   server->on("/settings", HTTP_GET, sendSettings);
+  server->on("/style.css", HTTP_GET, sendStyle);
   server->on("/apple-touch-icon.png", HTTP_GET, sendTouchIcon);
   server->on("/manifest.json", HTTP_GET, sendManifest);
   server->on("/firmware", HTTP_POST, handleFirmwareUploadDone, handleFirmwareUploadData);
