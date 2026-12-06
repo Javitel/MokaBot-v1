@@ -63,10 +63,11 @@
     #endif
 
 #else       /*LV_MEM_CUSTOM*/
-    #define LV_MEM_CUSTOM_INCLUDE <stdlib.h>   /*Header for the dynamic memory function*/
-    #define LV_MEM_CUSTOM_ALLOC   malloc
-    #define LV_MEM_CUSTOM_FREE    free
-    #define LV_MEM_CUSTOM_REALLOC realloc
+    /*src/lvMem.c: in the PSRAM on the WT32-SC01, malloc() on the other boards*/
+    #define LV_MEM_CUSTOM_INCLUDE "lvMem.h"   /*Header for the dynamic memory function*/
+    #define LV_MEM_CUSTOM_ALLOC   lvMemAlloc
+    #define LV_MEM_CUSTOM_FREE    lvMemFree
+    #define LV_MEM_CUSTOM_REALLOC lvMemRealloc
 #endif     /*LV_MEM_CUSTOM*/
 
 /*Number of the intermediate memory buffer used during rendering and other internal processing mechanisms.

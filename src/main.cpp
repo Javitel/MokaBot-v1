@@ -545,8 +545,21 @@ void setup() {
 // Serial commands (USB), for tuning without reflashing:
 //   pid <P> <I> <D>   sets and saves the PID gains (like the settings page)
 //   pid?              prints them
+//   mem               prints the free memory (internal RAM and PSRAM)
 // The moka's PIDLOG lines (see pidUpdate in moka.cpp) show the result.
 static void serialCommand(const char *line){
+  if(strcmp(line, "mem") == 0){
+    // The internal RAM is the scarce one on the WT32-SC01: task stacks (an
+    // OTA update needs an 8 KB block), WiFi and TLS live there.
+    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    Serial.printf("MEM,internal free %u,largest %u,lowest %u,psram free %u,largest %u\n",
+                  (unsigned)heap_caps_get_free_size(internal),
+                  (unsigned)heap_caps_get_largest_free_block(internal),
+                  (unsigned)heap_caps_get_minimum_free_size(internal),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    return;
+  }
   if(strncmp(line, "pid", 3) != 0) return;
   if(line[3] == ' '){
     // strtod, not sscanf: scanning floats with sscanf costs ~10 KB of flash.

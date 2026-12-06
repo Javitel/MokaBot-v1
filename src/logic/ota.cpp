@@ -53,6 +53,12 @@ static volatile bool otaConfirmRequested = false;
 static volatile bool otaCancelRequested = false;
 static char availableVersion[32] = "";
 static char otaStatus[32] = "";
+// The HTTPS pages were paused by otaStartCheck() to make room for the task:
+// the task restarts them when it ends.
+static volatile bool httpsPausedForOta = false;
+// A check that could not start (no memory for its task): its message stays
+// on screen until then (millis()), or until Cancel.
+static volatile uint32_t otaFailShownUntil = 0;
 
 static void setStatus(const char *text){
   strlcpy(otaStatus, text, sizeof(otaStatus));
@@ -172,7 +178,8 @@ static void otaTask(void *param){
   String url = otaFirmwareUrl();
   // The HTTPS pages (httpsProxy.hpp) pause meanwhile: two TLS sessions do not
   // fit in memory next to each other on the WT32-SC01.
-  bool httpsWasRunning = httpsRunning();
+  bool httpsWasRunning = httpsRunning() || httpsPausedForOta;
+  httpsPausedForOta = false;
   httpsStop();
 
   if(!WiFi.isConnected()){
@@ -315,17 +322,42 @@ void otaStartCheck(void){
   otaConfirmRequested = false;
   otaCancelRequested = false;
   availableVersion[0] = '\0';
+  otaFailShownUntil = 0;
   setStatus("OTA: starting");
   // Network work, next to the WiFi stack; HTTPS needs a large stack.
-  if(xTaskCreatePinnedToCore(otaTask, "ota", 8192, NULL, 2, NULL, CORE_I2C) != pdPASS){
-    // No task to clear the flags later: do it here so the popup closes.
-    Serial.println("OTA: could not start the update task");
+  bool started = xTaskCreatePinnedToCore(otaTask, "ota", 8192, NULL, 2, NULL, CORE_I2C) == pdPASS;
+  if(!started && httpsRunning()){
+    // Short of memory (the WT32-SC01 on WiFi): the HTTPS pages' task holds a
+    // 12 KB stack and its buffers. The update task pauses them anyway, so do
+    // it now and try again (httpsStop returns within about 300 ms).
+    Serial.printf("OTA: no memory for the update task (free %u, largest block %u), pausing HTTPS\n",
+                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    httpsStop();
+    httpsPausedForOta = true;
+    started = xTaskCreatePinnedToCore(otaTask, "ota", 8192, NULL, 2, NULL, CORE_I2C) == pdPASS;
+  }
+  if(!started){
+    // No task to clear the flags later: show why, and let otaInProgress()
+    // close the popup after a while.
+    Serial.printf("OTA: could not start the update task (free %u, largest block %u)\n",
+                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    if(httpsPausedForOta){
+      httpsPausedForOta = false;
+      httpsStart();
+    }
+    setStatus("OTA: not enough memory");
     otaRunning = false;
-    otaShowing = false;
+    otaFailShownUntil = millis() + OTA_RESULT_SHOW_MS;
   }
 }
 
 bool otaInProgress(void){
+  // A check that could not start: its message, until the time is up or Cancel.
+  if(otaShowing && !otaRunning && otaFailShownUntil != 0 &&
+     (otaCancelRequested || (int32_t)(millis() - otaFailShownUntil) >= 0)){
+    otaFailShownUntil = 0;
+    otaShowing = false;
+  }
   return otaShowing;
 }
 
