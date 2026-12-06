@@ -3,16 +3,30 @@
 [← Documentation](README.md)
 
 This page takes a finished MokaBot (see [Hardware](hardware.md) to build one) from
-a blank board to brewing.
+a blank board to your first coffee.
 
+- [Before you start](#before-you-start)
 - [1. Flash the firmware](#1-flash-the-firmware)
 - [2. Connect to Wi-Fi or Bluetooth](#2-connect-to-wi-fi-or-bluetooth)
 - [3. Open the pages](#3-open-the-pages)
 - [4. Calibrate](#4-calibrate)
+- [5. Your first brew](#5-your-first-brew)
 - [Updating the firmware](#updating-the-firmware)
 - [Downloads](#downloads)
 
+Something not working? See [Troubleshooting](troubleshooting.md).
+
 ---
+
+## Before you start
+
+- [ ] A MokaBot with one of the [supported boards](hardware.md#boards-and-pins), wired
+  and closed up (mains wiring included).
+- [ ] A **USB data cable** (not a charge-only one) and a computer with **Chrome or
+  Edge**.
+- [ ] For Wi-Fi: your network's name and password. MokaBot needs a **2.4 GHz** network.
+- [ ] Optional: the [Android or iOS app](web-and-apps.md#apps), to use it over
+  Bluetooth.
 
 ## 1. Flash the firmware
 
@@ -96,7 +110,23 @@ Two things make the numbers right for your pot and your sensor:
    settings page (Heating → Thermistor). See
    [Tuning & calibration](tuning.md#thermistor).
 
-You're ready: see [Using the screen](screen.md) and [Brewing](brewing.md).
+## 5. Your first brew
+
+The defaults are a good start: preheat to **92 °C**, extract at **106 °C**, no bloom.
+
+1. **Fill the pot** as you normally would: water in the boiler, coffee in the basket,
+   then close it.
+2. On the screen, in the **Extract** mode, tap **PREHEAT**. The state line reads
+   `PREHEATING`, then `READY` (green) when the water reaches the preheat target.
+3. Tap **EXTRACT**. The state line reads `EXTRACTING` with a timer, and the coffee
+   starts to flow. **+ / −** change the target while it brews: higher pushes harder.
+4. When the boiler runs dry, MokaBot stops by itself (`ENDED: overshoot`). Tap **OFF**
+   to stop earlier.
+5. A box offers to **save the brew as a profile** (slot A, B or C) so you can
+   [replay it](profiles.md) next time.
+
+Next: what every button does in [Using the screen](screen.md), and how the brew works
+in [Brewing](brewing.md).
 
 ---
 

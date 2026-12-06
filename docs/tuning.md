@@ -136,3 +136,4 @@ Other useful lines: `Brew ended: …` (why a brew stopped), `Overshoot stop held
 |---|---|
 | `pid <P> <I> <D>` | Set and save the PID gains (like the settings page). |
 | `pid?` | Print the gains in use. |
+| `mem` | Print the free memory: internal RAM (free, largest block, lowest since boot) and PSRAM. |

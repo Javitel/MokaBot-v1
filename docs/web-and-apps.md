@@ -21,6 +21,8 @@ A top bar links the Brew, Settings and Debug pages; the apps use their own menu 
 
 `http://mokabot.local/`
 
+![The brew page during an extraction](images/brew-page.png)
+
 - **Live readouts:** the same state line as the screen (e.g. *EXTRACTING 3:01*, in its
   colour), the temperature, the target (with the preheat and extraction targets), the
   pressure over ambient (with the extraction target's) and the ambient pressure.
@@ -40,9 +42,11 @@ A top bar links the Brew, Settings and Debug pages; the apps use their own menu 
 `http://mokabot.local/settings`. Fields load from the device; **Save settings** (at the
 bottom of the window) sends every tab back.
 
+<img src="images/settings-page.png" alt="The settings page, Display tab" width="550">
+
 | Tab | Sections | What you set |
 |---|---|---|
-| **Brew** | Brew | Bloom time and offset, preheat limit, overshoot stop (margin and window), low water stop, heater power for preheat and extraction. |
+| **Brew** | Brew | Bloom time and offset, the boiling point (measured by the [calibration](tuning.md#boiling-point), or typed in), preheat limit, overshoot stop (margin and window), low water stop, heater power for preheat and extraction. |
 | | Time limits | Maximum preheat and extraction time (5 minutes by default, 0 = none). |
 | | Manual power | The cut-off above the boiling point. |
 | | Saved brews | Download, import, delete, rename and adjust the profiles (A, B, C). |
@@ -52,7 +56,7 @@ bottom of the window) sends every tab back.
 | | Screen, Sound, Modes | Backlight; volume and beep tone; default brewing mode and the modes shown (the same as the [settings panel](screen.md#settings-panel)). |
 | | Screen theme colour | The button colour (colour picker, hex or RGB), also the pages' and app's accent. |
 | **Network** | Network | Device name (its `.local` address), Wi-Fi network and password. |
-| | MQTT | Broker URL. |
+| | MQTT | Broker URL. Not used by the firmware yet. |
 | **Firmware** | Firmware update | The folder OTA updates come from (the check itself is a long press on the gear on the screen). |
 | | Upload firmware | Install a `.bin` from your computer. |
 
@@ -77,6 +81,8 @@ drawn as a line and as shading behind the chart. See [Tuning](tuning.md).
 ---
 
 ## Apps
+
+<img src="images/app-brew.png" alt="The brew page in the app" width="260" align="right">
 
 The apps bundle the same brew and settings pages and connect over **Wi-Fi** or
 **Bluetooth LE**. A MokaBot runs one of the two at a time: the network button on its
@@ -106,3 +112,7 @@ screen switches between them.
   TestFlight).
 - **No app:** open `http://mokabot.local` in Safari and use *Add to Home Screen* for an
   app-like icon (Wi-Fi only).
+
+---
+
+**Next:** [Troubleshooting](troubleshooting.md), if something isn't working.

@@ -180,3 +180,7 @@ chamber is more stable and the readings far more credible.
 > [!TIP]
 > **An idea to explore:** a second sensor and a switch on the base to choose between
 > two modes: pure pressure, or a stable pressure chamber.
+
+---
+
+**Next:** [Profiles](profiles.md), saving and replaying a brew.

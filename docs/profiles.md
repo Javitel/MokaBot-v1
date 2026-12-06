@@ -127,3 +127,7 @@ slots.
 - **iOS app:** downloads open the share sheet (Save to Files, AirDrop…), and
   `.mokabot` files from Files, Mail, AirDrop or Messages open in MokaBot, ready to
   import.
+
+---
+
+**Next:** [Web pages & apps](web-and-apps.md), the same controls from a phone or computer.

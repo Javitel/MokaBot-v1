@@ -143,6 +143,7 @@ Replays a saved brew. The full story is in [Profiles](profiles.md).
 | `HEATING 2:15` | red | Power mode running. |
 | `DONE: reached 102°` | green | Power mode stopped at its cut-off. |
 | `ENDED: overshoot` / `ENDED: low water` | orange | The brew stopped by itself: see [Brewing](brewing.md#automatic-stops). |
+| `PREHEAT: time limit` / `ENDED: time limit` | orange | The preheat or the extraction reached its [time limit](brewing.md#time-limits-on-by-default) (5 minutes by default). |
 | `CALIBRATING` / `PID CALIBRATION` | orange | A calibration is running. |
 
 Times count from the moment EXTRACT (or START) was pressed.
@@ -174,3 +175,7 @@ The same settings are on the settings page (Display tab). See
 - **Wi-Fi setup:** while the *MokaBot-Setup* network is open. Tap to cancel.
 - **Confirmations:** forgetting the Wi-Fi network, starting a calibration, deleting or
   replacing a profile.
+
+---
+
+**Next:** [Brewing](brewing.md), what happens during a brew.

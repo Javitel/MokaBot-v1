@@ -42,13 +42,13 @@ flowchart LR
 | Display board | One of the [supported boards](#boards-and-pins). | |
 | ADS1115 | 16-bit ADC for the thermistor. Don't go cheap: see below. | |
 | BMP280 | Ambient pressure and temperature (a BME280 works too). Don't go cheap. | |
-| NTC thermistor | 50K B3950, M6 thread (an M6 nut to fit it). 100K and 1K types are supported too. | [NTC 50k](https://es.aliexpress.com/item/1005006189248088.html) |
+| NTC thermistor | 50K B3950, M6 thread (an M6 nut to fit it). 100K and 1K types are supported too. | [NTC 50k](https://www.aliexpress.com/item/1005006189248088.html) |
 | Resistor | 2 kΩ, 1 % or better, for the divider. Measure it and enter the real value in the settings page. | |
-| SSR | Solid-state relay, switches on HIGH. Mind its current rating: see the warning below. | [Relay](https://es.aliexpress.com/item/1005004651776233.html) |
-| Power supply | 5 V, 2 A. | [Power supply](https://es.aliexpress.com/item/1005004434305525.html) |
-| C13 socket | Female, for the mains cable. | [C13 connector](https://es.aliexpress.com/item/1005009947629857.html) |
+| SSR | Solid-state relay, switches on HIGH. Mind its current rating: see the warning below. | [Relay](https://www.aliexpress.com/item/1005004651776233.html) |
+| Power supply | 5 V, 2 A. | [Power supply](https://www.aliexpress.com/item/1005004434305525.html) |
+| C13 socket | Female, for the mains cable. | [C13 connector](https://www.aliexpress.com/item/1005009947629857.html) |
 | Round switch | 2D2P, black. | [Switch](https://a.aliexpress.com/_EHTsjj0) |
-| Kettle connector | Between base and pot. | [Connector](https://es.aliexpress.com/item/1005012049626600.html) |
+| Kettle connector | Between base and pot. | [Connector](https://www.aliexpress.com/item/1005012049626600.html) |
 
 > [!IMPORTANT]
 > **Sensors:** BMP280 modules are notoriously unreliable: close to a dozen went in the

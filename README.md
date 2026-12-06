@@ -23,6 +23,19 @@ equation turns the boiling point at your altitude into an estimate of the pressu
 inside the pot. Hold a temperature and you hold a pressure. It's still a moka pot,
 brewing the way a moka pot always has, just with control over the variables.
 
+<p align="center">
+  <img src="docs/images/brew-page.png" alt="MokaBot's brew page: live temperature, pressure and a chart of the brew" width="720">
+</p>
+
+## 🚀 Quick start
+
+1. **Build it:** parts, wiring and safety notes in [Hardware](docs/hardware.md).
+2. **Flash it** from Chrome or Edge with the [web installer](https://javitel.github.io/MokaBot-v1/flash.html).
+3. **Connect** the [Android or iOS app](docs/web-and-apps.md#apps) over Bluetooth, or
+   join your Wi-Fi and open `http://mokabot.local`.
+4. **Brew:** tap PREHEAT, then EXTRACT. Step by step in
+   [Getting started](docs/getting-started.md#5-your-first-brew).
+
 > [!NOTE]
 > MokaBot is a community project by a hobbyist, shared under a non-commercial
 > licence. Read [About the project](docs/about.md) for the background, the goals and
@@ -35,7 +48,7 @@ brewing the way a moka pot always has, just with control over the variables.
 | 🌡️ **PID control** | Preheat, bloom and extraction targets, with the integral preset for each target so brews don't depend on the last one. |
 | 🏔️ **Pressure-aware** | The boiling point follows the ambient pressure; profiles replay the same *pressure over ambient*, so a brew is the same at any altitude or weather. |
 | 📈 **Profiles** | Save a brew, name it, adjust it (±°C, heater power) and replay it. Share it as a `.mokabot` file. |
-| 🛑 **Safety stops** | Ends a brew when the boiler runs dry (overshoot detection), switches off on over-temperature, a disconnected probe, or a stuck control loop. |
+| 🛑 **Safety stops** | Ends a brew when the boiler runs dry (overshoot detection), switches off after a time limit, on over-temperature, a disconnected probe, or a stuck control loop. |
 | 📱 **Web page & apps** | Live brew chart, settings and debug pages over Wi-Fi; Android and iOS apps over Wi-Fi or Bluetooth LE. |
 | 🔄 **OTA updates** | One long press updates the firmware from the latest GitHub release. |
 
@@ -54,11 +67,13 @@ Pins, parts and wiring are in [Hardware](docs/hardware.md).
 
 | Page | What's in it |
 |---|---|
-| 🚀 [Getting started](docs/getting-started.md) | Flash the firmware, connect to Wi-Fi or Bluetooth, open the pages, update. |
+| 🚀 [Getting started](docs/getting-started.md) | Flash the firmware, connect to Wi-Fi or Bluetooth, calibrate, your first brew. |
 | 🖐️ [Using the screen](docs/screen.md) | The three modes, every button, the settings panel. |
 | ☕ [Brewing](docs/brewing.md) | How preheat, bloom and extraction work, the automatic stops, recipes. |
 | 📈 [Profiles](docs/profiles.md) | Saving, naming, adjusting, replaying and sharing brews. |
 | 🌐 [Web pages & apps](docs/web-and-apps.md) | Brew chart, settings, debug, Android and iOS apps. |
+| 🩺 [Troubleshooting](docs/troubleshooting.md) | Flashing, connecting, sensors, brews that stop by themselves, updates. |
+| 📖 [Glossary](docs/glossary.md) | The terms these pages use, in plain words. |
 | 🔧 [Hardware](docs/hardware.md) | Parts list, board pins, wiring and safety notes. |
 | 🎛️ [Tuning & calibration](docs/tuning.md) | PID, thermistor, boiling point, serial log and commands. |
 | 🛠️ [Development](docs/development.md) | Building with PlatformIO, releases, repository layout. |
