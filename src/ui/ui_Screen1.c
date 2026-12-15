@@ -792,10 +792,13 @@ static void settings_open_event(lv_event_t * e)
 // Swiping left/right on the main screen slides to a second page that looks
 // the same, but the target label shows a power percentage (50-100%) that +/-
 // change. Instead of duplicating every widget, they are moved onto the other
-// screen object as it slides in, so all labels keep updating unchanged.
+// screen object, so all labels keep updating unchanged.
 #define POWER_PERCENT_MIN 50
 #define POWER_PERCENT_MAX 100
-#define PAGE_SLIDE_MS     300
+// A page change shows the page area black for this long (see show_page).
+#define PAGE_BLACKOUT_MS  120
+// The top row (mode tabs, network button, gear: y 3 to 37) stays visible.
+#define PAGE_BLACKOUT_TOP 40
 
 // ---- Pages ------------------------------------------------------------------
 // Swiping cycles extract -> manual power -> profile (and back). The widgets
@@ -2093,9 +2096,50 @@ static void move_to_page(int page)
     if(ui_ModeTabs[0]) update_mode_tabs();
 }
 
+// ---- Page change: through a black screen ------------------------------------
+// A slide redrew the moving widgets piece by piece, and text could stay
+// behind on the new page. Instead everything under the top row is drawn
+// black at once, the widgets move to the new page underneath, and the black
+// cover is lifted after PAGE_BLACKOUT_MS: the new page is then drawn whole,
+// in one go.
+static lv_obj_t * ui_Blackout;
+static lv_timer_t * blackoutTimer;
+
+static void blackout_lift(lv_timer_t * timer)
+{
+    lv_obj_add_flag(ui_Blackout, LV_OBJ_FLAG_HIDDEN);
+    lv_timer_del(timer);
+    blackoutTimer = NULL;
+}
+
+static void show_page(int page)
+{
+    if(ui_Blackout == NULL) {
+        ui_Blackout = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(ui_Blackout);
+        lv_obj_set_pos(ui_Blackout, 0, PAGE_BLACKOUT_TOP);
+        lv_obj_set_size(ui_Blackout, LV_PCT(100), lv_disp_get_ver_res(NULL) - PAGE_BLACKOUT_TOP);
+        lv_obj_set_style_bg_color(ui_Blackout, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(ui_Blackout, LV_OPA_COVER, LV_PART_MAIN);
+        // Takes the touches while it is shown.
+        lv_obj_add_flag(ui_Blackout, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(ui_Blackout, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    // Above everything under the top row (the boxes on the top layer too),
+    // drawn right now.
+    lv_obj_move_foreground(ui_Blackout);
+    lv_obj_clear_flag(ui_Blackout, LV_OBJ_FLAG_HIDDEN);
+    lv_refr_now(NULL);
+    move_to_page(page);
+    lv_disp_load_scr(page_screen(page));
+    // Another change while the screen is black: it stays black a bit longer.
+    if(blackoutTimer) lv_timer_reset(blackoutTimer);
+    else blackoutTimer = lv_timer_create(blackout_lift, PAGE_BLACKOUT_MS, NULL);
+}
+
 // direction +1 = next page, -1 = previous one, skipping the modes hidden in
 // the settings. Nothing happens when only one mode is shown.
-static void switch_page(int direction, lv_scr_load_anim_t anim)
+static void switch_page(int direction)
 {
     int page = currentPage;
     for(int step = 1; step < PAGE_COUNT; step++) {
@@ -2107,18 +2151,15 @@ static void switch_page(int direction, lv_scr_load_anim_t anim)
     // Switching pages stops the moka, like pressing OFF, so a PID brew or a
     // manual power run never continues on another page.
     mokaSwitchOff(NULL);
-    move_to_page(page);
-    lv_scr_load_anim(page_screen(page), anim, PAGE_SLIDE_MS, 0, false);
+    show_page(page);
 }
 
-// A mode tab: shows its page at once.
+// A mode tab: shows its page.
 static void go_to_page(int page)
 {
     beep();
     mokaSwitchOff(NULL);
-    move_to_page(page);
-    // A tap: straight to it (only a swipe slides, following the finger).
-    lv_disp_load_scr(page_screen(page));
+    show_page(page);
 }
 
 // After the modes shown changed: off a page that is now hidden, to the boot
@@ -2128,8 +2169,7 @@ static void leave_hidden_page(void)
     update_mode_tabs();
     if(modesShown & (1 << currentPage)) return;
     mokaSwitchOff(NULL);
-    move_to_page(bootPage);
-    lv_scr_load_anim(page_screen(bootPage), LV_SCR_LOAD_ANIM_NONE, 0, 0, false);
+    show_page(bootPage);
 }
 
 lv_obj_t * ui_boot_screen(void)
@@ -2310,8 +2350,8 @@ static void screen_gesture_event(lv_event_t * e)
     if(otaInProgress()) return;
 
     lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_get_act());
-    if(dir == LV_DIR_LEFT) switch_page(1, LV_SCR_LOAD_ANIM_MOVE_LEFT);
-    else if(dir == LV_DIR_RIGHT) switch_page(-1, LV_SCR_LOAD_ANIM_MOVE_RIGHT);
+    if(dir == LV_DIR_LEFT) switch_page(1);
+    else if(dir == LV_DIR_RIGHT) switch_page(-1);
     // Easter egg (boards with an SD card): swipe down for the Game Boy.
     else if(dir == LV_DIR_BOTTOM) gameboyOpen();
     // Swipe up: DOOM (games build only).

@@ -270,7 +270,7 @@ double pidValue;
 AutoPID myPID(&temperature, &target, &pidValue, 0, timeWindow, defaultp, 0, defaultd);
 
 // Set when heating starts from OFF: the PID is reset and preset for the
-// target (see INTEGRAL_HOLD_PER_DEGREE) before its next step, so each brew
+// target (see INTEGRAL_HOLD_PREHEAT) before its next step, so each brew
 // depends only on the target and the room temperature, not on what the brew
 // before left accumulated.
 static volatile bool pidClearPending = false;
@@ -278,23 +278,37 @@ static volatile bool pidClearPending = false;
 // extraction, + / - on the screen) and when heating starts from OFF, the PID
 // is reset (AutoPID::reset(): integral, last error and step timer) and its
 // integral preset so that its share of the output is the power that holds
-// the new target: INTEGRAL_HOLD_PER_DEGREE ms of the 250 ms window per degree
-// of (target - room temperature), the heat lost to the room growing with that
-// difference. Extraction targets range from about 102 to 110 C, so what the
+// the new target: INTEGRAL_HOLD_PREHEAT or _EXTRACT ms of the 250 ms window
+// per degree of (target - room temperature), the heat lost to the room growing
+// with that difference. Extraction targets range from about 102 to 110 C, so what the
 // integral held at one target no longer fits the next; the preset depends on
 // the new target only.
 // Recorded holding power, in ms of the window per degree of (target - room):
-// 0.65 holding 96 C in preheat, 0.45 at 101.3 C and 0.37 at 106 C while
-// extracting (water leaving the boiler takes heat away, so less power holds
-// it). 0.45 is between them; near the target the integral corrects the rest.
+// 0.65 holding 96 C in preheat; while extracting 0.45 at 101.3 C and 0.37 at
+// 106 C (1.0.x logs), 0.30 at 101.5 C and 0.33 at 104.4 C (1.1.2 logs). One
+// value for both (0.45) started the preheat too low (the climb leaned on P
+// and coasted past the target) and the extraction too high (the temperature
+// settled 0.5-0.7 C above the target, enough for the overshoot stop): each
+// has its own. Near the target the integral corrects the rest.
 // While climbing to the new target the integral stays at that preset; it
 // accumulates only within INTEGRAL_PAUSE_END of it, so it does not build up
 // on the way and overshoot (it grew from 16 % to 31 % of the heater power
 // during the climbs to 106 C and overshot by 1.6 C).
 // Smaller target changes (a profile following its curve) keep the integral.
-#define INTEGRAL_HOLD_PER_DEGREE 0.45
+#define INTEGRAL_HOLD_PREHEAT    0.65   // preheat, boiling calibration
+#define INTEGRAL_HOLD_EXTRACT    0.33   // extraction (bloom and profiles too)
 #define TARGET_CHANGE_RESET      1.0
 #define INTEGRAL_PAUSE_END       1.5
+// The probe reads the boiler about 12 s late, so heat already given keeps
+// raising it after the heater backs off (1.1.2: +1.4 C past a 92 C preheat,
+// +0.9 C past a 104 C extraction). While rising, the PID sees the temperature
+// a few seconds ahead (now + lead x speed, see trendFit) and eases in below
+// the target: a slower approach, no overshoot. Falling, it sees the reading
+// as is. The full 12 s backed off from 79 C on a 92 C preheat and made the
+// fit's noise swing the heater 0-25% at the target, so the lead is shorter
+// and capped against a bad fit.
+#define PID_LEAD_SECONDS         5
+#define PID_LEAD_MAX             4.0
 // Last PID step's P and I shares of the output (% of the window) and whether
 // the integral was held at its preset (see getPidState).
 static volatile float pidLastP = 0, pidLastI = 0;
@@ -313,7 +327,7 @@ static void estimateIntegralFor(double forTarget);
 static double heaterScale();
 
 // AutoPID::reset() and the integral preset for the current target (see
-// INTEGRAL_HOLD_PER_DEGREE). Ki is scheduled first, so the preset uses the
+// INTEGRAL_HOLD_PREHEAT / _EXTRACT). Ki is scheduled first, so the preset uses the
 // gain it will be multiplied by.
 static void pidPreset(){
   estimateIntegralFor(target);
@@ -322,7 +336,8 @@ static void pidPreset(){
   if(delta > 0 && scheduledKi > 0){
     // The heater power that holds the target; with a reduced extraction
     // power the PID has to ask for proportionally more to get it.
-    myPID.setIntegral(INTEGRAL_HOLD_PER_DEGREE * delta / heaterScale() / scheduledKi);
+    double perDegree = mokaStatus == 2 ? INTEGRAL_HOLD_EXTRACT : INTEGRAL_HOLD_PREHEAT;
+    myPID.setIntegral(perDegree * delta / heaterScale() / scheduledKi);
   }
 }
 // A PID step this long after the last one counts as a resume (see pidUpdate).
@@ -520,6 +535,11 @@ static bool waterEstimateStep(double *rate, double *duty){
     }
     if(!isnan(gainRef) && gainRef > 0) waterGainRatio = waterTheta[0] / gainRef;
   }
+  // For tuning the low water stop (lowWaterRatio) from logged brews:
+  // WATERLOG,<ms>,<mode>,<temp>,<target>,<C/s>,<duty>,<a>,<b>,<a0>,<a/a0>,<windows>
+  Serial.printf("WATERLOG,%lu,%d,%.2f,%.2f,%.3f,%.3f,%.5f,%.6f,%.5f,%.2f,%d\n",
+                (unsigned long)now, mokaStatus, current, target, *rate, *duty,
+                waterTheta[0], waterTheta[1], gainRef, (double)waterGainRatio, waterWindows);
   return true;
 }
 
@@ -546,6 +566,13 @@ static void checkTimeLimits(){
 // End of an extraction (normal or profile), checked after each PID window:
 //  1. gain ratio a/a0 above lowWaterRatio for WATER_HIGH_WINDOWS windows;
 //  2. free heating: rising fast with almost no heater duty;
+//  4. can't reach the target: once the temperature has come within
+//     UNREACHABLE_ARM of the target, it stays more than UNREACHABLE_GAP below
+//     it for UNREACHABLE_MS while the PID gives at least its holding power.
+//     A boiler out of water can't build pressure, so it can't get hot
+//     enough (1.1.2 brews: 102.2 C for a 104 C target, 100.4 C for 102 C,
+//     the heater at twice its holding power). Off with lowWaterRatio 0, and
+//     can't tell for targets within about a degree of boiling.
 //  3. overshoot: once the target is reached, more than overshootMargin above
 //     it for more than half of the last overshootSeconds, while the
 //     temperature is not settling by itself (see the trend above: falling,
@@ -555,10 +582,98 @@ static void checkTimeLimits(){
 // the target buttons): on a step up, the temperature crossing the new target
 // from below; on a step down, staying within the overshoot margin of it for
 // ARM_SETTLE_MS (it has settled there). Until then rules 2 and 3 are off.
-// Rules 1 and 2 are off when lowWaterRatio is 0.
+// Rules 1, 2 and 4 are off when lowWaterRatio is 0.
 // After lowering the target: how long the temperature has to stay within
 // the overshoot margin of it before the overshoot stop is armed again.
 #define ARM_SETTLE_MS 20000
+#define UNREACHABLE_ARM   0.5     // C below the target: armed
+#define UNREACHABLE_GAP   1.0     // C below the target...
+#define UNREACHABLE_MS    15000   // ...for this long: no water left
+
+// Heat balance (ends the brew as low water, with lowWaterRatio set; the heat
+// drop below only logs): while coffee flows, the water leaving
+// carries heat away, and the PID holds the target with about its holding
+// power (the integral). The end of the water shows as:
+//  - water out: the temperature rises (and speeds up) while the PID has cut
+//    the heater below its holding power, at or above the target;
+//  - pressure gone: once the target was reached, it falls fast (and speeds
+//    up) below the target.
+// Each for HEAT_END_SECONDS in a row (see trendFit). On the 1.1.2 brews of
+// 2026-12-14 these flagged both water-out ends (+0.045 and +0.27 C/s), a
+// choked puck and a pressure collapse (-0.20 C/s), and nothing while coffee
+// flowed or the temperature coasted to the target (slowing down).
+#define HEAT_RISE_RATE     0.03    // C/s
+#define HEAT_FALL_RATE    -0.08    // C/s
+#define HEAT_END_SECONDS   5
+// Heat drop (log only too): the heat the water carries away, estimated each
+// second as what the heater gives (its duty, delayed like the probe, times
+// about 0.5 C/s at full power) minus what stays (the temperature's speed).
+// While coffee flows it holds a level of its own (0.05-0.25 C/s, more with
+// a coarser grind); when the water runs out it drops to about 0. The level
+// is learned only from steady seconds (a climb fools the delayed duty), and
+// the drop is relative to it, so it works below the target and at any grind.
+#define HEAT_GAIN          0.5     // C/s at full duty
+#define HEAT_LAG_SECONDS   12.0    // the probe's delay
+#define HEAT_AVG_SECONDS   5.0     // smoothing of the estimate
+#define HEAT_BASE_SECONDS  60.0    // how fast the level follows a fall
+#define HEAT_ARM_SECONDS   20      // after the extraction starts
+#define HEAT_STEADY_RATE   0.08    // C/s: steadier than this sets the level
+#define HEAT_STEADY_MIN    10      // steady seconds before it can fire
+#define HEAT_BASE_MIN      0.03    // C/s: a lower level is no flow at all
+#define HEAT_DROP_FRACTION 0.35
+
+// True (with the reason in why) when the brew should end.
+static bool checkHeatBalance(char *why, size_t whySize){
+  static uint32_t lastSecond = 0, startSecond = 0;
+  static int riseSeconds = 0, fallSeconds = 0, steadySeconds = 0, dropSeconds = 0;
+  static bool reported = false, dropReported = false;
+  static double dutyLag = 0, lossAvg = NAN, lossBase = 0;
+  uint32_t second = millis() / 1000;
+  if(second == lastSecond) return false;
+  if(second - lastSecond > 5){   // a new brew (not checked while OFF)
+    riseSeconds = fallSeconds = steadySeconds = dropSeconds = 0;
+    reported = dropReported = false;
+    startSecond = second;
+    dutyLag = heaterDuty;
+    lossAvg = NAN;
+    lossBase = 0;
+  }
+  lastSecond = second;
+  dutyLag += (heaterDuty - dutyLag) / HEAT_LAG_SECONDS;
+  double rate = NAN, accel = NAN;
+  if(!trendFit(&rate, &accel) || current < -50){
+    riseSeconds = fallSeconds = dropSeconds = 0;
+    return false;
+  }
+  double loss = HEAT_GAIN * dutyLag - rate;
+  lossAvg = isnan(lossAvg) ? loss : lossAvg + (loss - lossAvg) / HEAT_AVG_SECONDS;
+  if(second - startSecond >= HEAT_ARM_SECONDS){
+    if(fabs(rate) < HEAT_STEADY_RATE){
+      steadySeconds++;
+      lossBase = steadySeconds == 1 ? lossAvg : fmax(lossAvg, lossBase + (lossAvg - lossBase) / HEAT_BASE_SECONDS);
+    }
+    bool drop = steadySeconds >= HEAT_STEADY_MIN && lossBase >= HEAT_BASE_MIN && lossAvg < HEAT_DROP_FRACTION * lossBase;
+    dropSeconds = drop ? dropSeconds + 1 : 0;
+    if(!dropReported && dropSeconds >= HEAT_END_SECONDS){
+      dropReported = true;
+      Serial.printf("Brew would end (log only): heat drop, water out (%.2f C, carried %.3f C/s, flowing %.3f C/s, %+.3f C/s, %lu s)\n",
+                    current, lossAvg, lossBase, rate, (unsigned long)(second - startSecond));
+    }
+  }
+  double hold = scheduledKi * myPID.getIntegral();
+  bool rising = rate > HEAT_RISE_RATE && accel > 0 && pidValue < hold && current >= target - 0.5;
+  bool falling = targetReached && rate < HEAT_FALL_RATE && accel < 0 && current < target;
+  riseSeconds = rising ? riseSeconds + 1 : 0;
+  fallSeconds = falling ? fallSeconds + 1 : 0;
+  if(!reported && (riseSeconds >= HEAT_END_SECONDS || fallSeconds >= HEAT_END_SECONDS)){
+    reported = true;
+    snprintf(why, whySize, "low water (%s: %.1f C, %+.2f C/s, heater %.0f %% of holding)",
+             riseSeconds >= HEAT_END_SECONDS ? "water out" : "pressure gone",
+             current, rate, hold > 0 ? 100.0 * pidValue / hold : 0.0);
+    return true;
+  }
+  return false;
+}
 
 static void checkBrewEnd(bool windowDone, double rate, double duty){
   if(windowDone && lowWaterRatio > 0){
@@ -583,13 +698,36 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   // neither.
   static bool stepDown = false;
   static uint32_t settledSince = 0;
+  static bool unreachableArmed = false;
+  static uint32_t belowSince = 0;
   if(target != reachedTarget){
     stepDown = !isnan(reachedTarget) && target < reachedTarget;
     settledSince = 0;
+    unreachableArmed = false;
+    belowSince = 0;
     targetReached = false;
     seenBelowTarget = false;
     reachedTarget = target;
     overshootWindowReset();
+  }
+  char heatWhy[96];
+  if(checkHeatBalance(heatWhy, sizeof(heatWhy)) && lowWaterRatio > 0){
+    return endBrew(BREW_STOP_LOW_WATER, heatWhy);
+  }
+  if(lowWaterRatio > 0 && current > -50){
+    if(current >= target - UNREACHABLE_ARM) unreachableArmed = true;
+    double hold = scheduledKi * myPID.getIntegral();
+    if(unreachableArmed && current < target - UNREACHABLE_GAP && pidValue >= hold){
+      if(belowSince == 0) belowSince = millis() | 1;
+      if(millis() - belowSince >= UNREACHABLE_MS){
+        char why[80];
+        snprintf(why, sizeof(why), "low water (%.1f C, can't reach %.1f C for %d s)",
+                 current, target, UNREACHABLE_MS / 1000);
+        belowSince = 0;
+        return endBrew(BREW_STOP_LOW_WATER, why);
+      }
+    }
+    else belowSince = 0;
   }
   if(!targetReached){
     bool valid = current > -50;
@@ -1498,7 +1636,13 @@ static void manualPowerUpdate(){
 
  void pidUpdate(){
    running = true;
-   temperature=current;
+   double trendRate = NAN, trendAccel = NAN;
+   double lead = 0;
+   if(trendFit(&trendRate, &trendAccel) && trendRate > 0){
+     lead = PID_LEAD_SECONDS * trendRate;
+     if(lead > PID_LEAD_MAX) lead = PID_LEAD_MAX;
+   }
+   temperature = current + lead;
    // The first step after a pause (the moka was OFF) does not count for the
    // integral: AutoPID would add error x the whole pause to it.
    static uint32_t lastRunMs = 0;
@@ -1506,7 +1650,7 @@ static void manualPowerUpdate(){
    bool resumed = now - lastRunMs > PID_RESUME_MS;
    lastRunMs = now;
    // Target the PID was preset for, and whether the integral is held at the
-   // preset during the climb (see INTEGRAL_HOLD_PER_DEGREE).
+   // preset during the climb (see INTEGRAL_HOLD_PREHEAT / _EXTRACT).
    static double presetTarget = NAN;
    static bool integralPaused = false;
    if(pidClearPending || isnan(presetTarget) || fabs(target - presetTarget) >= TARGET_CHANGE_RESET){
@@ -1515,9 +1659,9 @@ static void manualPowerUpdate(){
      presetTarget = target;
      // Held until near the target when climbing to it; above it the heater
      // is off and the integral frozen anyway.
-     integralPaused = target - temperature > INTEGRAL_PAUSE_END;
+     integralPaused = target - current > INTEGRAL_PAUSE_END;
    }
-   if(target - temperature <= INTEGRAL_PAUSE_END) integralPaused = false;
+   if(target - current <= INTEGRAL_PAUSE_END) integralPaused = false;
    double integralBefore = myPID.getIntegral();
    myPID.run();
    if(resumed || integralPaused) myPID.setIntegral(integralBefore);
@@ -1526,7 +1670,7 @@ static void manualPowerUpdate(){
    // of the window), the P and I shares of the output (ms of the window), room
    // temperature, the P, I, D settings, 1 while the integral is paused, and
    // the temperature's speed (C/s) and acceleration (C/s^2) (see trendFit;
-   // nan until it has samples).
+   // nan until it has samples) and the lead the PID saw (C, PID_LEAD_SECONDS).
    // For the debug page (getPidState): shares of the output, % of the window.
    pidLastP = 100.0 * p * (target - temperature) / timeWindow;
    pidLastI = 100.0 * scheduledKi * myPID.getIntegral() / timeWindow;
@@ -1534,12 +1678,10 @@ static void manualPowerUpdate(){
    static uint8_t logDivider = 0;
    if(++logDivider >= 4){
      logDivider = 0;
-     double rate = NAN, accel = NAN;
-     trendFit(&rate, &accel);
-     Serial.printf("PIDLOG,%lu,%d,%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%.3f,%.6f,%.3f,%d,%.3f,%.4f\n",
-                   (unsigned long)now, mokaStatus, temperature, target, pidValue / timeWindow,
+     Serial.printf("PIDLOG,%lu,%d,%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%.3f,%.6f,%.3f,%d,%.3f,%.4f,%.2f\n",
+                   (unsigned long)now, mokaStatus, current, target, pidValue / timeWindow,
                    p * (target - temperature), scheduledKi * myPID.getIntegral(),
-                   (double)getAmbientTemp(), p, i, d, integralPaused ? 1 : 0, rate, accel);
+                   (double)getAmbientTemp(), p, i, d, integralPaused ? 1 : 0, trendRate, trendAccel, lead);
    }
    // Heater on-time in this window: the PID's output, reduced while
    // extracting by the extraction power setting (heaterScale()).

@@ -66,10 +66,15 @@ the settings page goes back to them.
 
 - **The integral is preset:** whenever heating starts from OFF, or the target changes
   by 1 °C or more (preheat → bloom → extraction, + / −), the PID is reset and its
-  integral set to the power that holds the new target: 0.45 ms of the window per
-  degree of (target − room).
+  integral set to the power that holds the new target, per degree of (target − room):
+  0.65 ms of the window while preheating, 0.33 ms while extracting (the water leaving
+  the boiler needs less power to hold its temperature).
 - **No wind-up:** during the climb the integral stays at that value, and only adjusts
   within 1.5 °C of the target, so it can't build up on the way and overshoot.
+- **It eases in below the target:** the probe reads the boiler about 12 s late, so
+  while preheating or extracting the PID acts on where the temperature is heading
+  (now + 5 s × its speed, up to 4 °C ahead) whenever it is rising. It backs off
+  early and reaches the target more slowly, without passing it.
 - **Brews are independent:** one brew doesn't affect the next, and every extraction
   target (102–110 °C) gets its own starting point.
 
@@ -112,7 +117,7 @@ Connect the board over USB at **115200 baud**.
 While it heats, the board prints a line per second:
 
 ```
-PIDLOG,<ms>,<mode>,<temp>,<target>,<output>,<P ms>,<I ms>,<room>,<P>,<I>,<D>,<paused>,<°C/s>,<°C/s²>
+PIDLOG,<ms>,<mode>,<temp>,<target>,<output>,<P ms>,<I ms>,<room>,<P>,<I>,<D>,<paused>,<°C/s>,<°C/s²>,<lead>
 ```
 
 | Field | |
@@ -126,8 +131,12 @@ PIDLOG,<ms>,<mode>,<temp>,<target>,<output>,<P ms>,<I ms>,<room>,<P>,<I>,<D>,<pa
 | `P`, `I`, `D` | The gains in use. |
 | `paused` | 1 while the integral is held at its preset. |
 | `°C/s`, `°C/s²` | The temperature's speed and acceleration (used by the overshoot stop). |
+| `lead` | °C added to the temperature the PID sees while it rises (5 s × speed). |
 
-Other useful lines: `Brew ended: …` (why a brew stopped), `Overshoot stop held: …`,
+Other useful lines: `Brew ended: …` (why a brew stopped), `Brew would end (log only): heat
+drop, …` (an end-of-brew check under test: the heat carried away by the water, estimated from the heater and the
+temperature's speed, falling to about a third of its level while coffee flowed),
+`Overshoot stop held: …`,
 `ADS1115: reference …` (the range chosen at boot).
 
 ### Commands

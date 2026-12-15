@@ -546,8 +546,13 @@ void setup() {
 //   pid <P> <I> <D>   sets and saves the PID gains (like the settings page)
 //   pid?              prints them
 //   mem               prints the free memory (internal RAM and PSRAM)
+//   bmp               prints the BMP280's registers and readings
 // The moka's PIDLOG lines (see pidUpdate in moka.cpp) show the result.
 static void serialCommand(const char *line){
+  if(strcmp(line, "bmp") == 0){
+    printBmpDiagnostics();
+    return;
+  }
   if(strcmp(line, "mem") == 0){
     // The internal RAM is the scarce one on the WT32-SC01: task stacks (an
     // OTA update needs an 8 KB block), WiFi and TLS live there.

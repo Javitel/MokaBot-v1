@@ -12,6 +12,7 @@
 // Set at startup: when no BMP280 answers, its reads are skipped instead of
 // NACKing on the shared I2C bus every second.
 static bool bmpAvailable = false;
+static uint8_t bmpAddress = 0;
 
 Adafruit_BMP280 bmp;
 
@@ -56,6 +57,15 @@ static bool detectBmp(){
   for(uint8_t address : addresses){
     for(uint8_t chipId : BMP_CHIP_IDS){
       if(bmp.begin(address, chipId)){
+        // The BMP280 stays powered through an ESP32 reset, and begin() only
+        // rewrites its settings (which the chip may ignore while it is
+        // measuring). A Waveshare 3.5 kept reading 0.743 bar instead of
+        // 1.030 through reboots until it was flashed: a soft reset first
+        // starts every boot from a clean chip.
+        bmp.reset();
+        delay(10);
+        if(!bmp.begin(address, chipId)) continue;
+        bmpAddress = address;
         Serial.printf("Pressure sensor found at 0x%02X, chip ID 0x%02X%s\n",
                       address, chipId, chipId == 0x60 ? " (BME280)" : "");
         return true;
@@ -153,6 +163,51 @@ void updateAmbientTemp(){
 
 float getAmbientTemp(){
     return lastAmbientTemp;
+}
+
+static bool bmpReadRegs(uint8_t reg, uint8_t *out, uint8_t count){
+    Wire.beginTransmission(bmpAddress);
+    Wire.write(reg);
+    if(Wire.endTransmission(false) != 0) return false;
+    if(Wire.requestFrom(bmpAddress, count) != count) return false;
+    for(uint8_t k = 0; k < count; k++) out[k] = Wire.read();
+    return true;
+}
+
+void printBmpDiagnostics(){
+    if(!bmpAvailable){ Serial.println("BMP: not found at boot"); return; }
+    uint8_t id = 0, ctrl[3] = { 0 }, cal[24] = { 0 }, raw[6] = { 0 };
+    bool ok = bmpReadRegs(0xD0, &id, 1) && bmpReadRegs(0xF3, ctrl, 3) &&
+              bmpReadRegs(0x88, cal, 24) && bmpReadRegs(0xF7, raw, 6);
+    if(!ok){ Serial.println("BMP: I2C read failed"); return; }
+    uint16_t T1 = cal[0] | cal[1] << 8, P1 = cal[6] | cal[7] << 8;
+    int16_t T2 = cal[2] | cal[3] << 8, T3 = cal[4] | cal[5] << 8;
+    int16_t P[10];
+    for(int k = 2; k <= 9; k++) P[k] = cal[6 + 2 * (k - 1)] | cal[7 + 2 * (k - 1)] << 8;
+    int32_t adcP = (int32_t)raw[0] << 12 | raw[1] << 4 | raw[2] >> 4;
+    int32_t adcT = (int32_t)raw[3] << 12 | raw[4] << 4 | raw[5] >> 4;
+    // Datasheet 8.1, floating point.
+    double v1 = (adcT / 16384.0 - T1 / 1024.0) * T2;
+    double v2 = (adcT / 131072.0 - T1 / 8192.0) * (adcT / 131072.0 - T1 / 8192.0) * T3;
+    double tFine = v1 + v2, temp = tFine / 5120.0;
+    v1 = tFine / 2.0 - 64000.0;
+    v2 = v1 * v1 * P[6] / 32768.0 + v1 * P[5] * 2.0;
+    v2 = v2 / 4.0 + P[4] * 65536.0;
+    v1 = (P[3] * v1 * v1 / 524288.0 + P[2] * v1) / 524288.0;
+    v1 = (1.0 + v1 / 32768.0) * P1;
+    double pa = NAN;
+    if(v1 != 0){
+      pa = 1048576.0 - adcP;
+      pa = (pa - v2 / 4096.0) * 6250.0 / v1;
+      pa += (P[9] * pa * pa / 2147483648.0 + pa * P[8] / 32768.0 + P[7]) / 16.0;
+    }
+    Serial.printf("BMP: address 0x%02X, chip ID 0x%02X, status 0x%02X, ctrl_meas 0x%02X, config 0x%02X\n",
+                  bmpAddress, id, ctrl[0], ctrl[1], ctrl[2]);
+    Serial.printf("BMP: T1 %u T2 %d T3 %d  P1 %u P2 %d P3 %d P4 %d P5 %d P6 %d P7 %d P8 %d P9 %d\n",
+                  T1, T2, T3, P1, P[2], P[3], P[4], P[5], P[6], P[7], P[8], P[9]);
+    Serial.printf("BMP: raw pressure %ld, raw temperature %ld\n", (long)adcP, (long)adcT);
+    Serial.printf("BMP: datasheet %.2f C, %.4f bar; firmware %.2f C, %.4f bar\n",
+                  temp, pa / 100000.0, (double)lastAmbientTemp, readPressure / 100000.0);
 }
 
 // Keeps the last valid pressure when a read fails or is not confirmed.

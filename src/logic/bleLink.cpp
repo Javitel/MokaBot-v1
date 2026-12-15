@@ -112,7 +112,11 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
       String *request = new String(rxOverflow ? String("TOOBIG") : rxBuffer);
       rxBuffer = "";
       rxOverflow = false;
-      if (xQueueSend(requestQueue, &request, 0) != pdTRUE) delete request;
+      if (xQueueSend(requestQueue, &request, 0) != pdTRUE) {
+        // The phone gets no answer and gives up after its timeout.
+        Serial.printf("Bluetooth: request dropped, queue full (%u bytes)\n", (unsigned)request->length());
+        delete request;
+      }
     }
   }
 };
@@ -161,8 +165,13 @@ static void handleRequest(const String &request) {
   ApiQueryArgs args(question < 0 ? String() : target.substring(question + 1));
 
   ApiResponse response;
-  if (apiHandle(method, path, args, body, response)) sendResponse(response.status, response.contentType, response.body);
+  uint32_t started = millis();
+  bool handled = apiHandle(method, path, args, body, response);
+  if (handled) sendResponse(response.status, response.contentType, response.body);
   else sendResponse(404, "text/plain", "Not found");
+  Serial.printf("Bluetooth: %s %s (%u bytes) -> %d, %u bytes, %lu ms\n", method.c_str(), path.c_str(),
+                (unsigned)request.length(), handled ? response.status : 404,
+                handled ? (unsigned)response.body.length() : 0, (unsigned long)(millis() - started));
 }
 
 // Answers the requests one by one, away from the NimBLE host task.
@@ -228,7 +237,11 @@ void bleStart(void) {
   static bool workerStarted = false;
   if (!requestQueue) requestQueue = xQueueCreate(4, sizeof(String *));
   NimBLEDevice::init(getDeviceName());
-  NimBLEDevice::setMTU(517);
+  // 515, not the maximum 517: a packet is (MTU - 3) bytes and a
+  // characteristic value at most 512 (BLE_ATT_ATTR_MAX_LEN). With 517 Android
+  // wrote 514-byte packets, refused by NimBLE (invalid length): requests over
+  // ~510 bytes, like saving the settings page, never arrived.
+  NimBLEDevice::setMTU(515);
   // Pairing with a PIN (see onPassKeyDisplay): bonding (the phone is
   // remembered), protection against a device in the middle, LE Secure
   // Connections. The MokaBot can only show a number.

@@ -27,6 +27,9 @@ float getPressureByTemp(float temp, float pressure);
 float getAmbientTemp();
 // Reads the BMP280 temperature into the value getAmbientTemp() returns.
 void updateAmbientTemp();
+// Serial "bmp" command: the BMP280's registers, factory calibration, raw
+// readings and the datasheet's compensation next to the library's values.
+void printBmpDiagnostics();
    #ifdef __cplusplus
       } // extern "C"
    #endif

@@ -131,6 +131,22 @@ heats faster. With a *low water ratio* set (settings page → Brew, 1.2–5), th
 when the boiler heats that many times faster than at the start, or keeps heating with
 the heater almost off. It needs tuning with logged brews before you rely on it.
 
+The same setting turns on checks based on the heat balance, which held up on every
+logged brew so far:
+
+- **Water out:** at or above the target, the temperature keeps rising (and speeds up)
+  for 5 s while the heater is below the power that holds the target: no water is
+  carrying heat away any more.
+- **Pressure gone:** once the target was reached, the temperature falls faster than
+  0.08 °C/s (and speeds up) for 5 s: the steam escapes through the empty funnel.
+
+And a last one: once the extraction has come within 0.5 °C
+of its target, the temperature staying more than 1 °C below it for 15 s while the heater
+works at least as hard as it needs to hold the target. A boiler that has run out of
+water can't build pressure, so it can't get that hot again. It works for targets a
+couple of degrees or more above boiling (102 °C and up at sea level), and changing the
+target starts it over.
+
 ---
 
 ## Safety
