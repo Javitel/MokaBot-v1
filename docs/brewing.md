@@ -140,12 +140,16 @@ logged brew so far:
 - **Pressure gone:** once the target was reached, the temperature falls faster than
   0.08 °C/s (and speeds up) for 5 s: the steam escapes through the empty funnel.
 
-And a last one: once the extraction has come within 0.5 °C
-of its target, the temperature staying more than 1 °C below it for 15 s while the heater
-works at least as hard as it needs to hold the target. A boiler that has run out of
-water can't build pressure, so it can't get that hot again. It works for targets a
-couple of degrees or more above boiling (102 °C and up at sea level), and changing the
-target starts it over.
+And a last one: the temperature staying more than **1.5 °C** below the target for 15 s
+while the heater works at least as hard as it needs to hold it. A boiler that has run
+out of water can't build pressure, so it can't get that hot again. It works for targets
+a couple of degrees or more above boiling (102 °C and up at sea level).
+
+None of these low water stops can end the brew until the temperature has held the target
+(within 0.5 °C) for **30 s**: the climb and the first seconds of coffee flow can look like
+a boiler running dry. Both numbers are on the settings page (Brew → *Low water stops only
+after holding the target* and *… below it by*), and changing the target starts the wait
+over.
 
 ---
 

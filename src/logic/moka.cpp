@@ -399,6 +399,13 @@ static double clampTimeLimit(double minutes){
 // faster), a steadily held temperature shows no change at all, and probe lag
 // makes the estimate drift.
 double lowWaterRatio = 0;
+// Low water stops wait until the target has been held this long (s), and
+// "can't reach the target" means this far below it (C).
+double lowWaterHoldSeconds = 30;
+double lowWaterBelow = 1.5;
+#define LOW_WATER_HOLD_MAX   600
+#define LOW_WATER_BELOW_MIN  0.5
+#define LOW_WATER_BELOW_MAX  10.0
 // Heater power while preheating and extracting, % of the full heater (saved
 // in Preferences): every heater pulse of the PID is shortened to this share,
 // as if the heater were that much weaker. 100 = full power. Calibrations and
@@ -444,6 +451,18 @@ static double clampHeaterPower(double percent){
   if(percent < HEATER_POWER_MIN) return HEATER_POWER_MIN;
   if(percent > HEATER_POWER_MAX) return HEATER_POWER_MAX;
   return percent;
+}
+
+static double clampLowWaterHold(double seconds){
+  if(isnan(seconds) || seconds < 0) return 0;
+  if(seconds > LOW_WATER_HOLD_MAX) return LOW_WATER_HOLD_MAX;
+  return round(seconds);
+}
+
+static double clampLowWaterBelow(double degrees){
+  if(isnan(degrees) || degrees < LOW_WATER_BELOW_MIN) return LOW_WATER_BELOW_MIN;
+  if(degrees > LOW_WATER_BELOW_MAX) return LOW_WATER_BELOW_MAX;
+  return degrees;
 }
 
 static double clampLowWaterRatio(double ratio){
@@ -566,9 +585,8 @@ static void checkTimeLimits(){
 // End of an extraction (normal or profile), checked after each PID window:
 //  1. gain ratio a/a0 above lowWaterRatio for WATER_HIGH_WINDOWS windows;
 //  2. free heating: rising fast with almost no heater duty;
-//  4. can't reach the target: once the temperature has come within
-//     UNREACHABLE_ARM of the target, it stays more than UNREACHABLE_GAP below
-//     it for UNREACHABLE_MS while the PID gives at least its holding power.
+//  4. can't reach the target: it stays more than lowWaterBelow below the
+//     target for UNREACHABLE_MS while the PID gives at least its holding power.
 //     A boiler out of water can't build pressure, so it can't get hot
 //     enough (1.1.2 brews: 102.2 C for a 104 C target, 100.4 C for 102 C,
 //     the heater at twice its holding power). Off with lowWaterRatio 0, and
@@ -582,13 +600,15 @@ static void checkTimeLimits(){
 // the target buttons): on a step up, the temperature crossing the new target
 // from below; on a step down, staying within the overshoot margin of it for
 // ARM_SETTLE_MS (it has settled there). Until then rules 2 and 3 are off.
-// Rules 1, 2 and 4 are off when lowWaterRatio is 0.
+// Rules 1, 2 and 4 (and the heat balance stops below) are off when
+// lowWaterRatio is 0, and wait until the temperature has held the target
+// (come within UNREACHABLE_ARM of it) for lowWaterHoldSeconds: before that
+// the climb and the first seconds of flow look like a boiler running dry.
 // After lowering the target: how long the temperature has to stay within
 // the overshoot margin of it before the overshoot stop is armed again.
 #define ARM_SETTLE_MS 20000
-#define UNREACHABLE_ARM   0.5     // C below the target: armed
-#define UNREACHABLE_GAP   1.0     // C below the target...
-#define UNREACHABLE_MS    15000   // ...for this long: no water left
+#define UNREACHABLE_ARM   0.5     // C below the target: target achieved
+#define UNREACHABLE_MS    15000   // lowWaterBelow under it this long: no water
 
 // Heat balance (ends the brew as low water, with lowWaterRatio set; the heat
 // drop below only logs): while coffee flows, the water leaving
@@ -623,7 +643,7 @@ static void checkTimeLimits(){
 #define HEAT_DROP_FRACTION 0.35
 
 // True (with the reason in why) when the brew should end.
-static bool checkHeatBalance(char *why, size_t whySize){
+static bool checkHeatBalance(bool allowStop, char *why, size_t whySize){
   static uint32_t lastSecond = 0, startSecond = 0;
   static int riseSeconds = 0, fallSeconds = 0, steadySeconds = 0, dropSeconds = 0;
   static bool reported = false, dropReported = false;
@@ -665,7 +685,7 @@ static bool checkHeatBalance(char *why, size_t whySize){
   bool falling = targetReached && rate < HEAT_FALL_RATE && accel < 0 && current < target;
   riseSeconds = rising ? riseSeconds + 1 : 0;
   fallSeconds = falling ? fallSeconds + 1 : 0;
-  if(!reported && (riseSeconds >= HEAT_END_SECONDS || fallSeconds >= HEAT_END_SECONDS)){
+  if(allowStop && !reported && (riseSeconds >= HEAT_END_SECONDS || fallSeconds >= HEAT_END_SECONDS)){
     reported = true;
     snprintf(why, whySize, "low water (%s: %.1f C, %+.2f C/s, heater %.0f %% of holding)",
              riseSeconds >= HEAT_END_SECONDS ? "water out" : "pressure gone",
@@ -676,7 +696,30 @@ static bool checkHeatBalance(char *why, size_t whySize){
 }
 
 static void checkBrewEnd(bool windowDone, double rate, double duty){
-  if(windowDone && lowWaterRatio > 0){
+  // After a target change the stop is armed again: on a step up once the
+  // temperature crosses the new target from below; on a step down (the
+  // boiler cools, and the PID swings around the new target while it settles,
+  // which a dry boiler cannot cause) once it has stayed within the margin of
+  // the new target for ARM_SETTLE_MS. Invalid readings (-127) count as
+  // neither.
+  static bool stepDown = false;
+  static uint32_t settledSince = 0;
+  static uint32_t achievedSince = 0;   // came within UNREACHABLE_ARM (0: not yet)
+  static uint32_t belowSince = 0;
+  if(target != reachedTarget){
+    stepDown = !isnan(reachedTarget) && target < reachedTarget;
+    settledSince = 0;
+    achievedSince = 0;
+    belowSince = 0;
+    targetReached = false;
+    seenBelowTarget = false;
+    reachedTarget = target;
+    overshootWindowReset();
+  }
+  if(achievedSince == 0 && current > -50 && current >= target - UNREACHABLE_ARM) achievedSince = millis() | 1;
+  bool lowWaterArmed = lowWaterRatio > 0 && achievedSince != 0 &&
+                       millis() - achievedSince >= (uint32_t)(lowWaterHoldSeconds * 1000.0);
+  if(windowDone && lowWaterArmed){
     float ratio = waterGainRatio;
     highWindows = (!isnan(ratio) && ratio > lowWaterRatio) ? highWindows + 1 : 0;
     if(highWindows >= WATER_HIGH_WINDOWS){
@@ -690,34 +733,13 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
       return endBrew(BREW_STOP_LOW_WATER, why);
     }
   }
-  // After a target change the stop is armed again: on a step up once the
-  // temperature crosses the new target from below; on a step down (the
-  // boiler cools, and the PID swings around the new target while it settles,
-  // which a dry boiler cannot cause) once it has stayed within the margin of
-  // the new target for ARM_SETTLE_MS. Invalid readings (-127) count as
-  // neither.
-  static bool stepDown = false;
-  static uint32_t settledSince = 0;
-  static bool unreachableArmed = false;
-  static uint32_t belowSince = 0;
-  if(target != reachedTarget){
-    stepDown = !isnan(reachedTarget) && target < reachedTarget;
-    settledSince = 0;
-    unreachableArmed = false;
-    belowSince = 0;
-    targetReached = false;
-    seenBelowTarget = false;
-    reachedTarget = target;
-    overshootWindowReset();
-  }
   char heatWhy[96];
-  if(checkHeatBalance(heatWhy, sizeof(heatWhy)) && lowWaterRatio > 0){
+  if(checkHeatBalance(lowWaterArmed, heatWhy, sizeof(heatWhy))){
     return endBrew(BREW_STOP_LOW_WATER, heatWhy);
   }
-  if(lowWaterRatio > 0 && current > -50){
-    if(current >= target - UNREACHABLE_ARM) unreachableArmed = true;
+  if(lowWaterArmed && current > -50){
     double hold = scheduledKi * myPID.getIntegral();
-    if(unreachableArmed && current < target - UNREACHABLE_GAP && pidValue >= hold){
+    if(current < target - lowWaterBelow && pidValue >= hold){
       if(belowSince == 0) belowSince = millis() | 1;
       if(millis() - belowSince >= UNREACHABLE_MS){
         char why[80];
@@ -905,6 +927,8 @@ void recoverBrewSettings(){
   preheatLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("preheatLimit", preheatLimitMinutes));
   brewLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("brewLimit", brewLimitMinutes));
   lowWaterRatio = clampLowWaterRatio(MokaPreferences.getFloat("lowWaterRatio", lowWaterRatio));
+  lowWaterHoldSeconds = clampLowWaterHold(MokaPreferences.getFloat("lowWaterHold", lowWaterHoldSeconds));
+  lowWaterBelow = clampLowWaterBelow(MokaPreferences.getFloat("lowWaterBelow", lowWaterBelow));
   heaterPower = clampHeaterPower(MokaPreferences.getFloat("heaterPower", heaterPower));
   pidTuneOffset = clampPidTuneOffset(MokaPreferences.getFloat("pidTuneOffset", pidTuneOffset));
 
@@ -1502,6 +1526,28 @@ void setLowWaterRatio(double ratio){
 
 double getLowWaterRatio(){
   return lowWaterRatio;
+}
+
+void setLowWaterHold(double seconds){
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    lowWaterHoldSeconds = clampLowWaterHold(seconds);
+    MokaPreferences.putFloat("lowWaterHold", lowWaterHoldSeconds);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+double getLowWaterHold(){
+  return lowWaterHoldSeconds;
+}
+
+void setLowWaterBelow(double degrees){
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    lowWaterBelow = clampLowWaterBelow(degrees);
+    MokaPreferences.putFloat("lowWaterBelow", lowWaterBelow);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+double getLowWaterBelow(){
+  return lowWaterBelow;
 }
 
 void setHeaterPower(double percent){

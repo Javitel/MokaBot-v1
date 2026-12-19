@@ -157,7 +157,17 @@
       <div class="field">
         <label for="LowWaterRatio">Low water stop, heating speed &times;</label>
         <input type="number" id="LowWaterRatio" name="LowWaterRatio" placeholder="0" step="0.1" min="0" max="5">
-        <p class="hint">Experimental, off (0) by default: an extraction ends when the boiler heats this many times faster than at its start (less water left), or keeps heating with the heater almost off. 1.2 to 5 once tuned with logged brews.</p>
+        <p class="hint">Experimental, off (0) by default: an extraction ends when the boiler heats this many times faster than at its start (less water left), or keeps heating with the heater almost off. 1.2 to 5 once tuned with logged brews. It also turns on the stops below and the heat balance ones (water out, pressure gone).</p>
+      </div>
+      <div class="field">
+        <label for="LowWaterHold">Low water stops only after holding the target <span class="muted">s</span></label>
+        <input type="number" id="LowWaterHold" name="LowWaterHold" placeholder="30" step="1" min="0" max="600">
+        <p class="hint">From 0 to 600: no low water stop until the temperature has been at the target (within 0.5 &deg;C) for this long, so the climb and the first seconds of coffee flow can't end the brew. Counts again after every target change.</p>
+      </div>
+      <div class="field">
+        <label for="LowWaterBelow">Low water when it can't get back to the target, below it by <span class="muted" id="lowWaterUnit">&deg;C</span></label>
+        <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="1.5" step="0.1" min="0.5" max="10">
+        <p class="hint">An empty boiler can't build pressure, so it can't get hot enough: the extraction ends when the temperature stays this far below the target for 15 s while the heater works at least as hard as it needs to hold it.</p>
       </div>
     </fieldset>
 
@@ -488,21 +498,26 @@
     // ---- Overshoot margin: stored in Celsius, shown in the screen's unit. It
     // is a temperature difference: x 9/5 for Fahrenheit, without the +32.
     var overshootField = document.getElementById("OvershootMargin");
-    var overshootFahrenheit = false;   // unit the field shows now
+    var lowWaterBelowField = document.getElementById("LowWaterBelow");
+    var overshootFahrenheit = false;   // unit the fields show now
 
     function round1(v) { return Math.round(v * 10) / 10; }
 
     function showOvershootUnit(fahrenheit) {
       if (fahrenheit === overshootFahrenheit) return;
-      if (overshootField.value !== "") {
-        var v = parseFloat(overshootField.value);
-        overshootField.value = round1(fahrenheit ? v * 9 / 5 : v * 5 / 9);
-      }
+      [overshootField, lowWaterBelowField].forEach(function (field) {
+        if (field.value === "") return;
+        var v = parseFloat(field.value);
+        field.value = round1(fahrenheit ? v * 9 / 5 : v * 5 / 9);
+      });
       overshootFahrenheit = fahrenheit;
-      document.getElementById("overshootUnit").innerHTML = fahrenheit ? "&deg;F" : "&deg;C";
-      overshootField.min = fahrenheit ? 0.9 : 0.5;
-      overshootField.max = fahrenheit ? 18 : 10;
+      var unit = fahrenheit ? "&deg;F" : "&deg;C";
+      document.getElementById("overshootUnit").innerHTML = unit;
+      document.getElementById("lowWaterUnit").innerHTML = unit;
+      overshootField.min = lowWaterBelowField.min = fahrenheit ? 0.9 : 0.5;
+      overshootField.max = lowWaterBelowField.max = fahrenheit ? 18 : 10;
       overshootField.placeholder = fahrenheit ? "0.9" : "0.5";
+      lowWaterBelowField.placeholder = fahrenheit ? "2.7" : "1.5";
     }
 
     // ---- Button colour editor: wheel + sliders, hex, RGB and presets kept in sync.
@@ -904,8 +919,8 @@
       this.querySelectorAll("[name]").forEach(function (el) {
         if (el.disabled || el.value === "") return;
         var value = el.value;
-        // The device stores the margin in Celsius.
-        if (el === overshootField && overshootFahrenheit) value = String(Math.round(parseFloat(value) * 5 / 9 * 100) / 100);
+        // The device stores the margins in Celsius.
+        if ((el === overshootField || el === lowWaterBelowField) && overshootFahrenheit) value = String(Math.round(parseFloat(value) * 5 / 9 * 100) / 100);
         params.append(el.name, value);
       });
 

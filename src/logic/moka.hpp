@@ -97,6 +97,12 @@ float getWaterGainRatio();
 // in Preferences.
 void setLowWaterRatio(double ratio);
 double getLowWaterRatio();
+// Low water stops wait until the target has been held this long (0-600 s).
+void setLowWaterHold(double seconds);
+double getLowWaterHold();
+// "Can't reach the target": this far below it (0.5-10 C).
+void setLowWaterBelow(double degrees);
+double getLowWaterBelow();
 // Heater power while preheating and extracting, 10-100 % of the full
 // heater (saved). A replayed profile uses the power saved with it.
 void setHeaterPower(double percent);

@@ -192,6 +192,9 @@ static String retrieveSettings() {
   appendJson(json, "PreheatLimit", getPreheatLimit(), 1);
   appendJson(json, "BrewLimit", getBrewLimit(), 1);
   appendJson(json, "LowWaterRatio", getLowWaterRatio(), 1);
+  appendJson(json, "LowWaterHold", getLowWaterHold(), 0);
+  // Celsius; the page shows it in Fahrenheit when the screen uses it.
+  appendJson(json, "LowWaterBelow", getLowWaterBelow(), 1);
   appendJson(json, "HeaterPower", getHeaterPower(), 0);
   appendJson(json, "PidTuneOffset", getPidTuneOffset(), 1);
   appendJson(json, "Fahrenheit", ui_use_fahrenheit() ? 1 : 0, 0);
@@ -287,6 +290,9 @@ static void applySettings(const ApiArgs &args) {
   if (readArg(args, "BrewLimit", 0.0, value)) setBrewLimit(value);
   // 0 = off; otherwise clamped to 1.2..5 by setLowWaterRatio().
   if (readArg(args, "LowWaterRatio", 0.0, value)) setLowWaterRatio(value);
+  // Seconds, clamped to 0..600; Celsius (converted by the page), 0.5..10.
+  if (readArg(args, "LowWaterHold", 0.0, value)) setLowWaterHold(value);
+  if (readArg(args, "LowWaterBelow", 0.0, value)) setLowWaterBelow(value);
   // Clamped to 10..100 % by setHeaterPower().
   if (readArg(args, "HeaterPower", 0.0, value)) setHeaterPower(value);
   // Clamped to -15..0 by setPidTuneOffset().

@@ -46,7 +46,7 @@ bottom of the window) sends every tab back.
 
 | Tab | Sections | What you set |
 |---|---|---|
-| **Brew** | Brew | Bloom time and offset, the boiling point (measured by the [calibration](tuning.md#boiling-point), or typed in), preheat limit, overshoot stop (margin and window), low water stop, heater power for preheat and extraction. |
+| **Brew** | Brew | Bloom time and offset, the boiling point (measured by the [calibration](tuning.md#boiling-point), or typed in), preheat limit, overshoot stop (margin and window), low water stop (with its hold time and distance below the target), heater power for preheat and extraction. |
 | | Time limits | Maximum preheat and extraction time (5 minutes by default, 0 = none). |
 | | Manual power | The cut-off above the boiling point. |
 | | Saved brews | Download, import, delete, rename and adjust the profiles (A, B, C). |
