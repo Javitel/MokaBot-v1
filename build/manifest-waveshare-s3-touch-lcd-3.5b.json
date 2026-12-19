@@ -1,6 +1,6 @@
 {
   "name": "MokaBot (Waveshare ESP32-S3-Touch-LCD-3.5B)",
-  "version": "1.1.3-Beta",
+  "version": "1.1.4-Beta",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -19,7 +19,7 @@
           "offset": 57344
         },
         {
-          "path": "waveshare-s3-touch-lcd-3.5b.bin?v=98294f711cee",
+          "path": "waveshare-s3-touch-lcd-3.5b.bin?v=ebb7fffc9bfb",
           "offset": 65536
         }
       ]
