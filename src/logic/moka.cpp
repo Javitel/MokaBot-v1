@@ -72,8 +72,8 @@ double preheatOffset = -2;
 // Both saved in Preferences, set from the settings page.
 // 0.5 C: recorded brews with the per-target PID preset overshot by at most
 // 0.41 C, and the boiler running dry went past 106.5 C at a 106 C target.
-double overshootMargin = 0.5;
-#define OVERSHOOT_MARGIN_MIN 0.5
+double overshootMargin = 0.7;
+#define OVERSHOOT_MARGIN_MIN 0.7
 #define OVERSHOOT_MARGIN_MAX 10.0
 // The default of earlier versions: a device that saved its settings holds it
 // and follows the current default instead.
@@ -135,6 +135,9 @@ static int overshootWindowAdd(bool above, int window){
 #define TREND_MIN_SAMPLES   8       // fewer: no trend, the stop is not held
 #define TREND_FALLING       -0.015  // C/s: below this the temperature is falling
 #define TREND_DECELERATING  -0.006  // C/s^2: below this it is braking to a peak
+// Overshoot only while the temperature still climbs faster than this: going
+// too fast past the target (a boiler running dry), not resting above it.
+#define OVERSHOOT_RISE       0.02   // C/s
 #define TREND_MAX_GAP_S     3       // a longer gap between samples starts over
 
 static float trendTemp[TREND_SECONDS];
@@ -402,7 +405,7 @@ double lowWaterRatio = 0;
 // Low water stops wait until the target has been held this long (s), and
 // "can't reach the target" means this far below it (C).
 double lowWaterHoldSeconds = 30;
-double lowWaterBelow = 1.5;
+double lowWaterBelow = 0.5;
 #define LOW_WATER_HOLD_MAX   600
 #define LOW_WATER_BELOW_MIN  0.5
 #define LOW_WATER_BELOW_MAX  10.0
@@ -585,8 +588,11 @@ static void checkTimeLimits(){
 // End of an extraction (normal or profile), checked after each PID window:
 //  1. gain ratio a/a0 above lowWaterRatio for WATER_HIGH_WINDOWS windows;
 //  2. free heating: rising fast with almost no heater duty;
-//  4. can't reach the target: it stays more than lowWaterBelow below the
-//     target for UNREACHABLE_MS while the PID gives at least its holding power.
+//  4. can't hold the target: more than lowWaterBelow below it, the heater at
+//     CANT_HOLD_RATIO times the power that held the target while coffee
+//     flowed (learned each brew) or more, and not recovering, for
+//     UNREACHABLE_MS. (The integral winds up meanwhile, so the live holding
+//     power is no reference.)
 //     A boiler out of water can't build pressure, so it can't get hot
 //     enough (1.1.2 brews: 102.2 C for a 104 C target, 100.4 C for 102 C,
 //     the heater at twice its holding power). Off with lowWaterRatio 0, and
@@ -601,21 +607,27 @@ static void checkTimeLimits(){
 // from below; on a step down, staying within the overshoot margin of it for
 // ARM_SETTLE_MS (it has settled there). Until then rules 2 and 3 are off.
 // Rules 1, 2 and 4 (and the heat balance stops below) are off when
-// lowWaterRatio is 0, and wait until the temperature has held the target
-// (come within UNREACHABLE_ARM of it) for lowWaterHoldSeconds: before that
-// the climb and the first seconds of flow look like a boiler running dry.
+// lowWaterRatio is 0, and wait until lowWaterHoldSeconds after the
+// temperature crossed the target (or started at or above it): before that
+// the arrival and the first seconds of flow look like a boiler running dry.
+// Rule 1 only logs: the gain estimate drifts during long holds.
 // After lowering the target: how long the temperature has to stay within
 // the overshoot margin of it before the overshoot stop is armed again.
 #define ARM_SETTLE_MS 20000
-#define UNREACHABLE_ARM   0.5     // C below the target: target achieved
-#define UNREACHABLE_MS    15000   // lowWaterBelow under it this long: no water
+#define UNREACHABLE_MS    10000   // can't hold the target this long: no water
+#define CANT_HOLD_RATIO   1.8     // heater x the learned holding power
+#define HOLD_LEARN_BAND   0.3     // C around the target: learns the holding power
+#define HOLD_LEARN_RATE   0.03    // C/s: ...while steadier than this
+#define HOLD_LEARN_MIN    10      // seconds learned before rule 4 can fire
+#define CANT_HOLD_RISE    0.02    // C/s: rising faster is recovering
 
-// Heat balance (ends the brew as low water, with lowWaterRatio set; the heat
-// drop below only logs): while coffee flows, the water leaving
+// Heat balance (pressure gone ends the brew as low water, with lowWaterRatio
+// set; water out and the heat drop below only log): while coffee flows, the
+// water leaving
 // carries heat away, and the PID holds the target with about its holding
 // power (the integral). The end of the water shows as:
 //  - water out: the temperature rises (and speeds up) while the PID has cut
-//    the heater below its holding power, at or above the target;
+//    the heater below its holding power, HEAT_RISE_ABOVE over the target;
 //  - pressure gone: once the target was reached, it falls fast (and speeds
 //    up) below the target.
 // Each for HEAT_END_SECONDS in a row (see trendFit). On the 1.1.2 brews of
@@ -623,6 +635,11 @@ static void checkTimeLimits(){
 // choked puck and a pressure collapse (-0.20 C/s), and nothing while coffee
 // flowed or the temperature coasted to the target (slowing down).
 #define HEAT_RISE_RATE     0.03    // C/s
+// Water out only this far above the target: arriving at it, the PID (with
+// its lead) cuts the heater below its holding power while the temperature
+// still climbs a little (2026-12-22: +0.2 C, four false stops before the
+// coffee even came out); every real end went 0.3-0.8 C above it.
+#define HEAT_RISE_ABOVE    0.3     // C
 #define HEAT_FALL_RATE    -0.08    // C/s
 #define HEAT_END_SECONDS   5
 // Heat drop (log only too): the heat the water carries away, estimated each
@@ -681,15 +698,24 @@ static bool checkHeatBalance(bool allowStop, char *why, size_t whySize){
     }
   }
   double hold = scheduledKi * myPID.getIntegral();
-  bool rising = rate > HEAT_RISE_RATE && accel > 0 && pidValue < hold && current >= target - 0.5;
-  bool falling = targetReached && rate < HEAT_FALL_RATE && accel < 0 && current < target;
+  bool rising = rate > HEAT_RISE_RATE && accel > 0 && pidValue < hold && current >= target + HEAT_RISE_ABOVE;
+  // Armed by the caller (allowStop: the target was held long enough), so a
+  // restart above the target counts too, unlike targetReached.
+  bool falling = rate < HEAT_FALL_RATE && accel < 0 && current < target;
   riseSeconds = rising ? riseSeconds + 1 : 0;
   fallSeconds = falling ? fallSeconds + 1 : 0;
-  if(allowStop && !reported && (riseSeconds >= HEAT_END_SECONDS || fallSeconds >= HEAT_END_SECONDS)){
+  // Water out only logs: past the target that is the overshoot stop's job.
+  static bool riseReported = false;
+  if(riseSeconds == 0) riseReported = false;
+  if(!riseReported && riseSeconds >= HEAT_END_SECONDS){
+    riseReported = true;
+    Serial.printf("Brew would end (log only): water out (%.2f C, %+.3f C/s, heater %.0f %% of holding)\n",
+                  current, rate, hold > 0 ? 100.0 * pidValue / hold : 0.0);
+  }
+  // Pressure gone: the boiler can't hold its pressure any more.
+  if(allowStop && !reported && fallSeconds >= HEAT_END_SECONDS){
     reported = true;
-    snprintf(why, whySize, "low water (%s: %.1f C, %+.2f C/s, heater %.0f %% of holding)",
-             riseSeconds >= HEAT_END_SECONDS ? "water out" : "pressure gone",
-             current, rate, hold > 0 ? 100.0 * pidValue / hold : 0.0);
+    snprintf(why, whySize, "low water (pressure gone: %.1f C, %+.2f C/s)", current, rate);
     return true;
   }
   return false;
@@ -704,28 +730,45 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   // neither.
   static bool stepDown = false;
   static uint32_t settledSince = 0;
-  static uint32_t achievedSince = 0;   // came within UNREACHABLE_ARM (0: not yet)
+  // When the temperature got to the target (0: not yet): crossing it from
+  // below, or already at or above it when the extraction or target started.
+  static uint32_t achievedSince = 0;
+  static bool achievedFirst = true, achievedBelow = false;
   static uint32_t belowSince = 0;
+  static double holdLearned = NAN;      // PID output (ms) that held the target
+  static int holdLearnedSeconds = 0;
+  static uint32_t holdLastSecond = 0;
   if(target != reachedTarget){
+    holdLearned = NAN;
+    holdLearnedSeconds = 0;
     stepDown = !isnan(reachedTarget) && target < reachedTarget;
     settledSince = 0;
     achievedSince = 0;
+    achievedFirst = true;
+    achievedBelow = false;
     belowSince = 0;
     targetReached = false;
     seenBelowTarget = false;
     reachedTarget = target;
     overshootWindowReset();
   }
-  if(achievedSince == 0 && current > -50 && current >= target - UNREACHABLE_ARM) achievedSince = millis() | 1;
+  if(achievedSince == 0 && current > -50){
+    if(current < target) achievedBelow = true;
+    else if(achievedBelow || achievedFirst) achievedSince = millis() | 1;
+    achievedFirst = false;
+  }
   bool lowWaterArmed = lowWaterRatio > 0 && achievedSince != 0 &&
                        millis() - achievedSince >= (uint32_t)(lowWaterHoldSeconds * 1000.0);
   if(windowDone && lowWaterArmed){
     float ratio = waterGainRatio;
     highWindows = (!isnan(ratio) && ratio > lowWaterRatio) ? highWindows + 1 : 0;
-    if(highWindows >= WATER_HIGH_WINDOWS){
-      char why[64];
-      snprintf(why, sizeof(why), "low water (gain x%.1f)", ratio);
-      return endBrew(BREW_STOP_LOW_WATER, why);
+    // Log only: the gain estimate drifts during long holds and ended
+    // brews with water left (2026-12-22, x1.3 and x1.6 on a flat 104 C).
+    static bool gainReported = false;
+    if(highWindows == 0) gainReported = false;
+    if(highWindows >= WATER_HIGH_WINDOWS && !gainReported){
+      gainReported = true;
+      Serial.printf("Brew would end (log only): low water (gain x%.1f)\n", ratio);
     }
     if(targetReached && rate > FREE_HEATING_RATE && duty < FREE_HEATING_DUTY){
       char why[64];
@@ -737,19 +780,33 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   if(checkHeatBalance(lowWaterArmed, heatWhy, sizeof(heatWhy))){
     return endBrew(BREW_STOP_LOW_WATER, heatWhy);
   }
-  if(lowWaterArmed && current > -50){
-    double hold = scheduledKi * myPID.getIntegral();
-    if(current < target - lowWaterBelow && pidValue >= hold){
-      if(belowSince == 0) belowSince = millis() | 1;
-      if(millis() - belowSince >= UNREACHABLE_MS){
-        char why[80];
-        snprintf(why, sizeof(why), "low water (%.1f C, can't reach %.1f C for %d s)",
-                 current, target, UNREACHABLE_MS / 1000);
-        belowSince = 0;
-        return endBrew(BREW_STOP_LOW_WATER, why);
+  // Rule 4, once a second: learns the holding power while the temperature
+  // sits at the target, then watches for the heater far above it without
+  // the temperature coming back.
+  uint32_t nowSecond = millis() / 1000;
+  if(achievedSince != 0 && current > -50 && nowSecond != holdLastSecond){
+    holdLastSecond = nowSecond;
+    double trendRate = NAN, trendAccel = NAN;
+    if(trendFit(&trendRate, &trendAccel)){
+      if(fabs(current - target) <= HOLD_LEARN_BAND && fabs(trendRate) < HOLD_LEARN_RATE){
+        holdLearned = isnan(holdLearned) ? pidValue : holdLearned + (pidValue - holdLearned) / 20.0;
+        holdLearnedSeconds++;
       }
+      bool cantHold = lowWaterArmed && holdLearnedSeconds >= HOLD_LEARN_MIN && holdLearned > 0 &&
+                      current < target - lowWaterBelow && pidValue >= CANT_HOLD_RATIO * holdLearned &&
+                      trendRate < CANT_HOLD_RISE;
+      if(cantHold){
+        if(belowSince == 0) belowSince = millis() | 1;
+        if(millis() - belowSince >= UNREACHABLE_MS){
+          char why[96];
+          snprintf(why, sizeof(why), "low water (can't hold %.1f C: %.1f C, heater x%.1f)",
+                   target, current, pidValue / holdLearned);
+          belowSince = 0;
+          return endBrew(BREW_STOP_LOW_WATER, why);
+        }
+      }
+      else belowSince = 0;
     }
-    else belowSince = 0;
   }
   if(!targetReached){
     bool valid = current > -50;
@@ -773,10 +830,11 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
     if(above && (window == 0 || secondsAbove * 2 > window)){
       double rate = NAN, accel = NAN;
       bool trend = trendFit(&rate, &accel);
-      if(trend && (rate < TREND_FALLING || accel < TREND_DECELERATING)){
-        // Above the margin but settling (after lowering the target, or
-        // coasting past it): not a boiler running dry. Checked again next
-        // cycle, the window keeps counting.
+      if(trend && (rate < OVERSHOOT_RISE || accel < TREND_DECELERATING)){
+        // Above the margin but not climbing fast (resting there, settling
+        // after lowering the target, or braking as it coasts past it): not
+        // a boiler running dry. Checked again next cycle, the window keeps
+        // counting.
         if(!settlingReported){
           Serial.printf("Overshoot stop held: settling (%.3f C/s, %.4f C/s2)\n", rate, accel);
           settlingReported = true;

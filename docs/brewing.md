@@ -103,9 +103,10 @@ and extractions also have a [time limit](#time-limits-on-by-default).
 ### Overshoot (on by default)
 
 When the boiler runs dry, the temperature climbs past the target even though the PID
-has cut the heater. MokaBot ends the brew when the temperature is **more than 0.5 °C
-above the target for more than half of the last 10 seconds**. Both numbers are set on
-the settings page (Brew tab).
+has cut the heater. MokaBot ends the brew when the temperature is **more than 0.7 °C
+above the target for more than half of the last 10 seconds, and still climbing fast**
+(over 0.02 °C/s). Both numbers are set on the settings page (Brew tab); the margin
+can't go below 0.7 °C, since a normal arrival at the target can pass it by a few tenths.
 
 What it ignores, so a normal brew isn't stopped:
 
@@ -114,7 +115,7 @@ What it ignores, so a normal brew isn't stopped:
 | **Short spikes** that come straight back | They don't fill half the window. |
 | **The climb to a new, higher target** | The stop arms only once the temperature crosses the new target from below. |
 | **Lowering the target** | The stop re-arms only after the temperature has stayed within the margin of the new target for 20 s: the PID swings while it settles, and that isn't a dry boiler. |
-| **Coasting past a target** | If the temperature is falling, or braking hard towards a peak, the stop waits (it fits a curve to the last 20 s). |
+| **Coasting past a target, or resting above it** | Unless the temperature is still climbing fast, the stop waits (it fits a curve to the last 20 s). |
 
 ### Time limits (on by default)
 
@@ -126,30 +127,27 @@ and the boiling point calibration has its own 5-minute limit.
 
 ### Low water (experimental, off by default)
 
-MokaBot also estimates how fast the boiler heats for the power it gets. Less water
-heats faster. With a *low water ratio* set (settings page → Brew, 1.2–5), the brew ends
-when the boiler heats that many times faster than at the start, or keeps heating with
-the heater almost off. It needs tuning with logged brews before you rely on it.
+Low water means the boiler **can't hold its pressure** any more. Setting a *low water
+ratio* (settings page → Brew, 1.2–5) turns these stops on:
 
-The same setting turns on checks based on the heat balance, which held up on every
-logged brew so far:
+- **Pressure gone:** the temperature falls faster than 0.08 °C/s (and speeds up) for
+  5 s below the target: the steam escapes through the empty funnel.
+- **Heating with nothing to heat:** the boiler keeps heating fast with the heater
+  almost off.
 
-- **Water out:** at or above the target, the temperature keeps rising (and speeds up)
-  for 5 s while the heater is below the power that holds the target: no water is
-  carrying heat away any more.
-- **Pressure gone:** once the target was reached, the temperature falls faster than
-  0.08 °C/s (and speeds up) for 5 s: the steam escapes through the empty funnel.
+And the main one, **can't hold the target**: a boiler that has run out of water can't build
+pressure, so it can't stay hot. While coffee flows, MokaBot learns how much power holds
+the target; the brew ends when, for 10 s, the temperature is at least **0.5 °C** below the
+target and not coming back while the heater works **1.8 times** that hard. It works for
+targets a couple of degrees or more above boiling (102 °C and up at sea level).
 
-And a last one: the temperature staying more than **1.5 °C** below the target for 15 s
-while the heater works at least as hard as it needs to hold it. A boiler that has run
-out of water can't build pressure, so it can't get that hot again. It works for targets
-a couple of degrees or more above boiling (102 °C and up at sea level).
-
-None of these low water stops can end the brew until the temperature has held the target
-(within 0.5 °C) for **30 s**: the climb and the first seconds of coffee flow can look like
-a boiler running dry. Both numbers are on the settings page (Brew → *Low water stops only
-after holding the target* and *… below it by*), and changing the target starts the wait
-over.
+None of these low water stops can end the brew until **30 s** after the temperature crossed
+the target (or started above it): the arrival and the first seconds of coffee flow can look
+like a boiler running dry. Water out also needs the temperature at least 0.3 °C above the
+target. Both numbers are on the settings page (Brew → *Low water stops only after reaching
+the target by* and *… below it by*); raise the first for slow pucks. Changing the target
+starts the wait over. The heating speed estimate itself only shows in the serial log
+(`Brew would end (log only): low water (gain …)`): it drifts during long holds.
 
 ---
 

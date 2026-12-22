@@ -142,12 +142,12 @@
       </div>
       <div class="field">
         <label for="OvershootMargin">Stop when above target by <span class="muted" id="overshootUnit">&deg;C</span></label>
-        <input type="number" id="OvershootMargin" name="OvershootMargin" placeholder="0.5" step="0.1" min="0.5" max="10">
+        <input type="number" id="OvershootMargin" name="OvershootMargin" placeholder="0.7" step="0.1" min="0.7" max="10">
       </div>
       <div class="field">
         <label for="OvershootSeconds">... for more than half of the last <span class="muted">s</span></label>
         <input type="number" id="OvershootSeconds" name="OvershootSeconds" placeholder="10" step="1" min="0" max="60">
-        <p class="hint">An extraction (normal or profile) ends when, after rising from below its target to it (again after every target change), the temperature is this far above it for more than half of this many seconds (the boiler running out of water: the temperature climbs while the heater is almost off). Short spikes that come straight back are ignored; 0 stops at once. It also waits while the temperature is settling by itself: falling (after lowering the target) or slowing down quickly as it coasts past a new target.</p>
+        <p class="hint">An extraction (normal or profile) ends when, after rising from below its target to it (again after every target change), the temperature is this far above it (0.7 &deg;C or more) for more than half of this many seconds while still climbing fast (the boiler running out of water: the temperature climbs while the heater is almost off). Short spikes that come straight back are ignored; 0 stops at once. It waits while the temperature rests above the target or settles by itself: falling (after lowering the target) or slowing down as it coasts past a new target.</p>
       </div>
       <div class="field">
         <label for="HeaterPower">Heater power, preheat and extraction <span class="muted">%</span></label>
@@ -157,17 +157,17 @@
       <div class="field">
         <label for="LowWaterRatio">Low water stop, heating speed &times;</label>
         <input type="number" id="LowWaterRatio" name="LowWaterRatio" placeholder="0" step="0.1" min="0" max="5">
-        <p class="hint">Experimental, off (0) by default: an extraction ends when the boiler heats this many times faster than at its start (less water left), or keeps heating with the heater almost off. 1.2 to 5 once tuned with logged brews. It also turns on the stops below and the heat balance ones (water out, pressure gone).</p>
+        <p class="hint">Experimental, off (0) by default; 1.2 to 5 turns the low water stops on, for a boiler that can't hold its pressure: pressure gone (falling fast), can't hold the target (below), or heating fast with the heater almost off. The value is the heating speed (times the start's) that the serial log reports as low water; it no longer ends the brew, since that estimate drifts during long holds.</p>
       </div>
       <div class="field">
-        <label for="LowWaterHold">Low water stops only after holding the target <span class="muted">s</span></label>
+        <label for="LowWaterHold">Low water stops only after reaching the target by <span class="muted">s</span></label>
         <input type="number" id="LowWaterHold" name="LowWaterHold" placeholder="30" step="1" min="0" max="600">
-        <p class="hint">From 0 to 600: no low water stop until the temperature has been at the target (within 0.5 &deg;C) for this long, so the climb and the first seconds of coffee flow can't end the brew. Counts again after every target change.</p>
+        <p class="hint">From 0 to 600: no low water stop until this long after the temperature crossed the target (or started above it), so the arrival and the first seconds of coffee flow can't end the brew. Raise it for slow pucks that take long to start flowing. Counts again after every target change.</p>
       </div>
       <div class="field">
-        <label for="LowWaterBelow">Low water when it can't get back to the target, below it by <span class="muted" id="lowWaterUnit">&deg;C</span></label>
-        <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="1.5" step="0.1" min="0.5" max="10">
-        <p class="hint">An empty boiler can't build pressure, so it can't get hot enough: the extraction ends when the temperature stays this far below the target for 15 s while the heater works at least as hard as it needs to hold it.</p>
+        <label for="LowWaterBelow">Low water when it can't hold the target, below it by <span class="muted" id="lowWaterUnit">&deg;C</span></label>
+        <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="0.5" step="0.1" min="0.5" max="10">
+        <p class="hint">An empty boiler can't build pressure, so it can't stay hot: the extraction ends when, for 10 s, the temperature is at least this far below the target and not coming back, while the heater works 1.8 times as hard as it did holding the target with the coffee flowing.</p>
       </div>
     </fieldset>
 
@@ -514,10 +514,11 @@
       var unit = fahrenheit ? "&deg;F" : "&deg;C";
       document.getElementById("overshootUnit").innerHTML = unit;
       document.getElementById("lowWaterUnit").innerHTML = unit;
-      overshootField.min = lowWaterBelowField.min = fahrenheit ? 0.9 : 0.5;
+      overshootField.min = fahrenheit ? 1.3 : 0.7;
+      lowWaterBelowField.min = fahrenheit ? 0.9 : 0.5;
       overshootField.max = lowWaterBelowField.max = fahrenheit ? 18 : 10;
-      overshootField.placeholder = fahrenheit ? "0.9" : "0.5";
-      lowWaterBelowField.placeholder = fahrenheit ? "2.7" : "1.5";
+      overshootField.placeholder = fahrenheit ? "1.3" : "0.7";
+      lowWaterBelowField.placeholder = fahrenheit ? "0.9" : "0.5";
     }
 
     // ---- Button colour editor: wheel + sliders, hex, RGB and presets kept in sync.

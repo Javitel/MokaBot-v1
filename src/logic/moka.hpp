@@ -38,7 +38,7 @@ int getManualCutoff();
 void setPreheatOffset(double degrees);
 double getPreheatOffset();
 // An extraction (normal or profile) ends when, after reaching its target, the temperature
-// goes this far above it (water running low). 0.5..10 C, default 2. Saved in
+// goes this far above it (water running low). 0.7..10 C, default 0.7, and only while still climbing fast. Saved in
 // Preferences.
 void setOvershootMargin(double degrees);
 double getOvershootMargin();
@@ -100,7 +100,7 @@ double getLowWaterRatio();
 // Low water stops wait until the target has been held this long (0-600 s).
 void setLowWaterHold(double seconds);
 double getLowWaterHold();
-// "Can't reach the target": this far below it (0.5-10 C).
+// "Can't hold the target": at least this far below it (0.5-10 C).
 void setLowWaterBelow(double degrees);
 double getLowWaterBelow();
 // Heater power while preheating and extracting, 10-100 % of the full
