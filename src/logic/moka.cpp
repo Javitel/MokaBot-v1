@@ -405,7 +405,7 @@ double lowWaterRatio = 0;
 // Low water stops wait until the target has been held this long (s), and
 // "can't reach the target" means this far below it (C).
 double lowWaterHoldSeconds = 30;
-double lowWaterBelow = 0.5;
+double lowWaterBelow = 1.0;
 #define LOW_WATER_HOLD_MAX   600
 #define LOW_WATER_BELOW_MIN  0.5
 #define LOW_WATER_BELOW_MAX  10.0
@@ -588,7 +588,8 @@ static void checkTimeLimits(){
 // End of an extraction (normal or profile), checked after each PID window:
 //  1. gain ratio a/a0 above lowWaterRatio for WATER_HIGH_WINDOWS windows;
 //  2. free heating: rising fast with almost no heater duty;
-//  4. can't hold the target: more than lowWaterBelow below it, the heater at
+//  4. can't hold the target (or, never having reached it, can't reach it:
+//     see CANT_REACH_*): more than lowWaterBelow below it, the heater at
 //     CANT_HOLD_RATIO times the power that held the target while coffee
 //     flowed (learned each brew) or more, and not recovering, for
 //     UNREACHABLE_MS. (The integral winds up meanwhile, so the live holding
@@ -620,6 +621,13 @@ static void checkTimeLimits(){
 #define HOLD_LEARN_RATE   0.03    // C/s: ...while steadier than this
 #define HOLD_LEARN_MIN    10      // seconds learned before rule 4 can fire
 #define CANT_HOLD_RISE    0.02    // C/s: rising faster is recovering
+// Before the target was ever reached (a boiler started without enough water
+// never gets there): at least this far below it, the heater at this many
+// times the holding power preset, lowWaterHoldSeconds after the target was
+// set (the start dip is over by then). 2026-12-22, an empty boiler: stuck at
+// 102 C for a 104 C target, the heater at x2.8.
+#define CANT_REACH_BELOW  1.0     // C
+#define CANT_REACH_RATIO  2.0
 
 // Heat balance (pressure gone ends the brew as low water, with lowWaterRatio
 // set; water out and the heat drop below only log): while coffee flows, the
@@ -738,9 +746,13 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   static double holdLearned = NAN;      // PID output (ms) that held the target
   static int holdLearnedSeconds = 0;
   static uint32_t holdLastSecond = 0;
+  static double holdPreset = NAN;       // the PID's holding preset for the target
+  static uint32_t targetSetMs = 0;
   if(target != reachedTarget){
     holdLearned = NAN;
     holdLearnedSeconds = 0;
+    holdPreset = NAN;
+    targetSetMs = millis();
     stepDown = !isnan(reachedTarget) && target < reachedTarget;
     settledSince = 0;
     achievedSince = 0;
@@ -783,24 +795,36 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
   // Rule 4, once a second: learns the holding power while the temperature
   // sits at the target, then watches for the heater far above it without
   // the temperature coming back.
+  // The PID was preset for this target in the same cycle (pidUpdate runs
+  // first), so its integral share is the holding power it expects.
+  if(isnan(holdPreset)) holdPreset = scheduledKi * myPID.getIntegral();
   uint32_t nowSecond = millis() / 1000;
-  if(achievedSince != 0 && current > -50 && nowSecond != holdLastSecond){
+  if(lowWaterRatio > 0 && current > -50 && nowSecond != holdLastSecond){
     holdLastSecond = nowSecond;
     double trendRate = NAN, trendAccel = NAN;
     if(trendFit(&trendRate, &trendAccel)){
-      if(fabs(current - target) <= HOLD_LEARN_BAND && fabs(trendRate) < HOLD_LEARN_RATE){
-        holdLearned = isnan(holdLearned) ? pidValue : holdLearned + (pidValue - holdLearned) / 20.0;
-        holdLearnedSeconds++;
+      bool cantHold = false, cantReach = false;
+      if(achievedSince != 0){
+        if(fabs(current - target) <= HOLD_LEARN_BAND && fabs(trendRate) < HOLD_LEARN_RATE){
+          holdLearned = isnan(holdLearned) ? pidValue : holdLearned + (pidValue - holdLearned) / 20.0;
+          holdLearnedSeconds++;
+        }
+        cantHold = lowWaterArmed && holdLearnedSeconds >= HOLD_LEARN_MIN && holdLearned > 0 &&
+                   current < target - lowWaterBelow && pidValue >= CANT_HOLD_RATIO * holdLearned &&
+                   trendRate < CANT_HOLD_RISE;
       }
-      bool cantHold = lowWaterArmed && holdLearnedSeconds >= HOLD_LEARN_MIN && holdLearned > 0 &&
-                      current < target - lowWaterBelow && pidValue >= CANT_HOLD_RATIO * holdLearned &&
-                      trendRate < CANT_HOLD_RISE;
-      if(cantHold){
+      else{
+        cantReach = millis() - targetSetMs >= (uint32_t)(lowWaterHoldSeconds * 1000.0) &&
+                    holdPreset > 0 && current < target - fmax(lowWaterBelow, CANT_REACH_BELOW) &&
+                    pidValue >= CANT_REACH_RATIO * holdPreset && trendRate < CANT_HOLD_RISE;
+      }
+      if(cantHold || cantReach){
         if(belowSince == 0) belowSince = millis() | 1;
         if(millis() - belowSince >= UNREACHABLE_MS){
           char why[96];
-          snprintf(why, sizeof(why), "low water (can't hold %.1f C: %.1f C, heater x%.1f)",
-                   target, current, pidValue / holdLearned);
+          snprintf(why, sizeof(why), "low water (can't %s %.1f C: %.1f C, heater x%.1f)",
+                   cantHold ? "hold" : "reach", target, current,
+                   pidValue / (cantHold ? holdLearned : holdPreset));
           belowSince = 0;
           return endBrew(BREW_STOP_LOW_WATER, why);
         }

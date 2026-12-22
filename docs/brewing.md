@@ -137,9 +137,13 @@ ratio* (settings page → Brew, 1.2–5) turns these stops on:
 
 And the main one, **can't hold the target**: a boiler that has run out of water can't build
 pressure, so it can't stay hot. While coffee flows, MokaBot learns how much power holds
-the target; the brew ends when, for 10 s, the temperature is at least **0.5 °C** below the
-target and not coming back while the heater works **1.8 times** that hard. It works for
-targets a couple of degrees or more above boiling (102 °C and up at sea level).
+the target; the brew ends when, for 10 s, the temperature is at least **1 °C** below the
+target and not coming back while the heater works **1.8 times** that hard. If the target
+was never reached at all (a boiler started without enough water), it ends the brew when
+the temperature stays more than 1 °C below the target, not rising, with the heater at
+twice the power expected to hold it, once the hold time below has passed since the
+extraction started. Both work for targets a couple of degrees or more above boiling
+(102 °C and up at sea level).
 
 None of these low water stops can end the brew until **30 s** after the temperature crossed
 the target (or started above it): the arrival and the first seconds of coffee flow can look

@@ -166,8 +166,8 @@
       </div>
       <div class="field">
         <label for="LowWaterBelow">Low water when it can't hold the target, below it by <span class="muted" id="lowWaterUnit">&deg;C</span></label>
-        <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="0.5" step="0.1" min="0.5" max="10">
-        <p class="hint">An empty boiler can't build pressure, so it can't stay hot: the extraction ends when, for 10 s, the temperature is at least this far below the target and not coming back, while the heater works 1.8 times as hard as it did holding the target with the coffee flowing.</p>
+        <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="1" step="0.1" min="0.5" max="10">
+        <p class="hint">An empty boiler can't build pressure, so it can't stay hot: the extraction ends when, for 10 s, the temperature is at least this far below the target and not coming back, while the heater works 1.8 times as hard as it did holding the target with the coffee flowing. If the target was never reached (not enough water from the start), more than 1 &deg;C below it with the heater at twice its expected holding power.</p>
       </div>
     </fieldset>
 
@@ -518,7 +518,7 @@
       lowWaterBelowField.min = fahrenheit ? 0.9 : 0.5;
       overshootField.max = lowWaterBelowField.max = fahrenheit ? 18 : 10;
       overshootField.placeholder = fahrenheit ? "1.3" : "0.7";
-      lowWaterBelowField.placeholder = fahrenheit ? "0.9" : "0.5";
+      lowWaterBelowField.placeholder = fahrenheit ? "1.8" : "1";
     }
 
     // ---- Button colour editor: wheel + sliders, hex, RGB and presets kept in sync.
