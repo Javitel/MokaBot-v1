@@ -100,6 +100,11 @@ An extraction (normal or replayed) ends by itself when the boiler is running out
 water. The state line then reads **ENDED: overshoot** or **ENDED: low water**. Preheats
 and extractions also have a [time limit](#time-limits-on-by-default).
 
+Each end condition can be switched off on the settings page (Brew → *End the extraction
+on overshoot* / *on low water*). Switched off, it never ends the brew, but the serial log
+and the [SD card brew log](#brew-log-on-the-sd-card) still note when it would have
+(`Brew would end (stop off): …`), so you can see how it would have done.
+
 ### Overshoot (on by default)
 
 When the boiler runs dry, the temperature climbs past the target even though the PID
@@ -125,33 +130,56 @@ EXTRACT) switches the moka off; the state line then reads **PREHEAT: time limit*
 from 1 to 60 minutes, or 0 for none. Profile replays end at their saved length instead,
 and the boiling point calibration has its own 5-minute limit.
 
-### Low water (experimental, off by default)
+### Low water
 
-Low water means the boiler **can't hold its pressure** any more. Setting a *low water
-ratio* (settings page → Brew, 1.2–5) turns these stops on:
+Low water means the boiler **can't hold its pressure** any more. It is switched on with
+*End the extraction on low water* (settings page → Brew); off by default on a new board,
+on if an earlier version had a *low water ratio* set. It only ends a brew **while the
+temperature is falling**, never while it climbs:
 
 - **Pressure gone:** the temperature falls faster than 0.08 °C/s (and speeds up) for
   5 s below the target: the steam escapes through the empty funnel.
-- **Heating with nothing to heat:** the boiler keeps heating fast with the heater
-  almost off.
+- **Can't hold the target:** a boiler that has run out of water can't build pressure, so
+  it can't stay hot. While coffee flows, MokaBot learns how much power holds the target;
+  the brew ends when, for 10 s, the temperature is at least **1 °C** below the target and
+  falling while the heater works **1.8 times** that hard.
+- **Can't reach the target:** a boiler started without enough water never gets there.
+  The brew ends when the temperature stays more than 1 °C below the target, falling, with
+  the heater at twice the power expected to hold it, once the hold time below has passed
+  since the extraction started.
 
-And the main one, **can't hold the target**: a boiler that has run out of water can't build
-pressure, so it can't stay hot. While coffee flows, MokaBot learns how much power holds
-the target; the brew ends when, for 10 s, the temperature is at least **1 °C** below the
-target and not coming back while the heater works **1.8 times** that hard. If the target
-was never reached at all (a boiler started without enough water), it ends the brew when
-the temperature stays more than 1 °C below the target, not rising, with the heater at
-twice the power expected to hold it, once the hold time below has passed since the
-extraction started. Both work for targets a couple of degrees or more above boiling
-(102 °C and up at sea level).
+Both work for targets a couple of degrees or more above boiling (102 °C and up at sea
+level).
 
 None of these low water stops can end the brew until **30 s** after the temperature crossed
 the target (or started above it): the arrival and the first seconds of coffee flow can look
-like a boiler running dry. Water out also needs the temperature at least 0.3 °C above the
-target. Both numbers are on the settings page (Brew → *Low water stops only after reaching
-the target by* and *… below it by*); raise the first for slow pucks. Changing the target
-starts the wait over. The heating speed estimate itself only shows in the serial log
-(`Brew would end (log only): low water (gain …)`): it drifts during long holds.
+like a boiler running dry. Both numbers are on the settings page (Brew → *Low water stops
+only after reaching the target by* and *… below it by*); raise the first for slow pucks.
+Changing the target starts the wait over.
+
+Other signs only show in the serial log and the brew log (`Brew would end (log only): …`):
+the heating speed estimate (`gain`, it drifts during long holds), the heater cut while the
+temperature still rises (`water out`, `free heating`: past the target that is the overshoot
+stop's job) and the heat the coffee carries away dropping (`heat drop`).
+
+### Brew log on the SD card
+
+The Waveshare ESP32-S3-Touch-LCD-3.5 / 3.5B and the JC3248W535 have a micro SD slot. With
+a card in it (FAT32), every brew is saved as a text file in the card's `mokabot` folder,
+`brew-0001.log`, `brew-0002.log` and so on: the settings it was brewed with, then one line
+a second (temperature, target, heater, PID terms, the temperature's speed) and every stop,
+"would end" note and mode change. Send these files to whoever tunes the stops.
+
+A file starts when the moka leaves OFF (preheat, extraction or manual power) and ends when
+you unplug the pot, or after 15 minutes OFF; a preheat and the extraction after it share a
+file. If you start the extraction again after an automatic stop (overshoot or low water)
+without unplugging the pot, the stop came too early: the file gets a `FLAG` line and is
+renamed `brew-NNNN-flagged.log`.
+
+Without a card, or with less than 1 MB free on it, nothing is saved and the brew runs as
+usual; insert the card before starting the brew. A card that fills up during a brew keeps
+what was written so far. The WT32-SC01 has no
+slot, so there the same lines only go to the serial log.
 
 ---
 

@@ -22,6 +22,7 @@
 #include "devices/touchInput.hpp"
 #include "devices/beep.hpp"
 #include "logic/moka.hpp"
+#include "logic/brewLog.hpp"
 #include "logic/bleLink.hpp"
 #include "taskCores.hpp"
 #include "ui/ui.h"
@@ -392,6 +393,7 @@ static void doomTask(void *param) {
   centredText(gfx, "Loading DOOM...", 240, 160, 2, 0xFFFF);
   gfx->flush();
 
+  brewLogReleaseCard();   // the brew log may have the card mounted
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   if (!SD.begin(SD_CS, sdSpi, SD_HZ, "/sd")) {
     message("No SD card", "Insert a FAT32 card with DOOM1.WAD in its main folder.");

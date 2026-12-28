@@ -21,6 +21,7 @@
 #include "logic/pressureSensor.hpp"
 #include "logic/webserver.hpp"
 #include "logic/brewHistory.hpp"
+#include "logic/brewLog.hpp"
 #include "logic/bleLink.hpp"
 #include "logic/api.hpp"
 #include "taskCores.hpp"
@@ -525,6 +526,8 @@ void setup() {
   // touch task; LVGL drawing and label updates alone on CORE_UI.
   // Records the brew curve for the brew page (before the web server starts).
   brewHistoryStart();
+  // Every brew to the SD card, when the board has a slot and a card is in.
+  brewLogStart();
   // 4096: the PID calibration's float maths and printf overflowed 2048
   // ("Stack canary watchpoint triggered (process)").
   xTaskCreatePinnedToCore(process, "process",4096, NULL, 5, &PIDTask, CORE_UI);

@@ -25,6 +25,7 @@
 #include "devices/canvasDisplay.hpp"
 #include "devices/touchInput.hpp"
 #include "logic/moka.hpp"
+#include "logic/brewLog.hpp"
 #include "taskCores.hpp"
 #include "ui/ui.h"
 
@@ -968,6 +969,7 @@ static void gameTask(void *param) {
   setColours();
   loadSavedPin();
 
+  brewLogReleaseCard();   // the brew log may have the card mounted
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   if (!SD.begin(SD_CS, sdSpi, SD_HZ)) {
     showMessage("No SD card", "Insert a FAT32 card with .gb files in its main folder.");

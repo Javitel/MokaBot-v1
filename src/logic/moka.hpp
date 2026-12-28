@@ -103,6 +103,13 @@ double getLowWaterHold();
 // "Can't hold the target": at least this far below it (0.5-10 C).
 void setLowWaterBelow(double degrees);
 double getLowWaterBelow();
+// The end conditions on or off (saved). Off, they only log what they would
+// have done. Overshoot is on by default; low water too when an older
+// version had a low water ratio set.
+void setOvershootStop(bool on);
+bool getOvershootStop();
+void setLowWaterStop(bool on);
+bool getLowWaterStop();
 // Heater power while preheating and extracting, 10-100 % of the full
 // heater (saved). A replayed profile uses the power saved with it.
 void setHeaterPower(double percent);

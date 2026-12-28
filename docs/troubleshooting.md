@@ -81,7 +81,7 @@ resistor's measured value on the settings page, then run the
 | State line | Why | What to do |
 |---|---|---|
 | `ENDED: overshoot` | The temperature climbed past the target with the heater cut: usually the boiler running dry. | Normal at the end of a brew. If it stops too early, raise the margin or the window: [Automatic stops](brewing.md#overshoot-on-by-default). |
-| `ENDED: low water` | The experimental low-water stop (only when you turned it on). | [Low water](brewing.md#low-water-experimental-off-by-default). |
+| `ENDED: low water` | The low-water stop (only when it is switched on): the boiler could not hold its pressure. | [Low water](brewing.md#low-water). If it stopped with water left, switch it off and send the brew log. |
 | `PREHEAT: time limit` / `ENDED: time limit` | The preheat or the extraction ran longer than its limit (5 minutes by default). | Raise it, or set 0 for none: [Time limits](brewing.md#time-limits-on-by-default). |
 
 **PREHEAT and EXTRACT are grey.** There's no probe reading (*DISC.*), or the step isn't

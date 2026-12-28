@@ -23,6 +23,11 @@
 // 400 kHz a poll takes ~0.6 ms, about 3 % of the shared bus. The 3.5's
 // FT6336 reports the current state, which 20 ms also catches.
 #define BOARD_TOUCH_POLL_MS  20
+// micro SD slot: SD_MMC, 1 bit (Waveshare's SD examples for both boards).
+#define BOARD_SD_MMC
+#define SD_MMC_CLK      11
+#define SD_MMC_CMD      10
+#define SD_MMC_D0       9
 
 #elif defined(BOARD_JC3248W535)
 
@@ -40,6 +45,12 @@
 // Touch poll period (touchInput.cpp), as the Waveshare (same controller; the
 // touch has a bus of its own here).
 #define BOARD_TOUCH_POLL_MS  20
+// micro SD slot on its own SPI bus (the display uses QSPI), as the games use it.
+#define BOARD_SD_SPI
+#define SD_SPI_CS       10
+#define SD_SPI_MOSI     11
+#define SD_SPI_SCK      12
+#define SD_SPI_MISO     13
 
 #elif defined(BOARD_WT32_SC01)
 

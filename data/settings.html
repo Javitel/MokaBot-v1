@@ -141,6 +141,11 @@
         <p class="hint">From -10 to 0: preheat never goes above the boiling point plus this value.</p>
       </div>
       <div class="field">
+        <input type="hidden" id="OvershootStop" name="OvershootStop" disabled>
+        <label class="check"><input type="checkbox" id="OvershootStopBox" data-target="OvershootStop"> End the extraction on overshoot</label>
+        <p class="hint">Off, the brew never ends by overshoot; the serial log and the SD card brew log still note when it would have.</p>
+      </div>
+      <div class="field">
         <label for="OvershootMargin">Stop when above target by <span class="muted" id="overshootUnit">&deg;C</span></label>
         <input type="number" id="OvershootMargin" name="OvershootMargin" placeholder="0.7" step="0.1" min="0.7" max="10">
       </div>
@@ -155,9 +160,9 @@
         <p class="hint">From 10 to 100: while preheating and extracting the heater gives at most this share of its power, as if it were weaker. Lower values heat more gently and change temperature more slowly. A saved brew keeps the power it was made with and uses it again when replayed. Manual power is not affected.</p>
       </div>
       <div class="field">
-        <label for="LowWaterRatio">Low water stop, heating speed &times;</label>
-        <input type="number" id="LowWaterRatio" name="LowWaterRatio" placeholder="0" step="0.1" min="0" max="5">
-        <p class="hint">Experimental, off (0) by default; 1.2 to 5 turns the low water stops on, for a boiler that can't hold its pressure: pressure gone (falling fast), can't hold the target (below), or heating fast with the heater almost off. The value is the heating speed (times the start's) that the serial log reports as low water; it no longer ends the brew, since that estimate drifts during long holds.</p>
+        <input type="hidden" id="LowWaterStop" name="LowWaterStop" disabled>
+        <label class="check"><input type="checkbox" id="LowWaterStopBox" data-target="LowWaterStop"> End the extraction on low water</label>
+        <p class="hint">For a boiler out of water, which can't hold its pressure: the temperature falls fast (pressure gone), or falls below the target with the heater working much harder (can't hold or can't reach the target, below). Only while the temperature is falling, never while it climbs. Off, the brew never ends by low water; the serial log and the SD card brew log still note when it would have.</p>
       </div>
       <div class="field">
         <label for="LowWaterHold">Low water stops only after reaching the target by <span class="muted">s</span></label>
@@ -167,7 +172,7 @@
       <div class="field">
         <label for="LowWaterBelow">Low water when it can't hold the target, below it by <span class="muted" id="lowWaterUnit">&deg;C</span></label>
         <input type="number" id="LowWaterBelow" name="LowWaterBelow" placeholder="1" step="0.1" min="0.5" max="10">
-        <p class="hint">An empty boiler can't build pressure, so it can't stay hot: the extraction ends when, for 10 s, the temperature is at least this far below the target and not coming back, while the heater works 1.8 times as hard as it did holding the target with the coffee flowing. If the target was never reached (not enough water from the start), more than 1 &deg;C below it with the heater at twice its expected holding power.</p>
+        <p class="hint">An empty boiler can't build pressure, so it can't stay hot: the extraction ends when, for 10 s, the temperature is at least this far below the target and falling, while the heater works 1.8 times as hard as it did holding the target with the coffee flowing. If the target was never reached (not enough water from the start), more than 1 &deg;C below it with the heater at twice its expected holding power.</p>
       </div>
     </fieldset>
 
