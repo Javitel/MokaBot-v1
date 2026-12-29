@@ -101,7 +101,8 @@ water. The state line then reads **ENDED: overshoot** or **ENDED: low water**. P
 and extractions also have a [time limit](#time-limits-on-by-default).
 
 Each end condition can be switched off on the settings page (Brew → *End the extraction
-on overshoot* / *on low water*). Switched off, it never ends the brew, but the serial log
+on overshoot* / *on low water*) or on the screen (gear → Info → the last page, turn on
+**Advanced**, then *Stop on overshoot* / *Stop on low water*, and Save). Switched off, it never ends the brew, but the serial log
 and the [SD card brew log](#brew-log-on-the-sd-card) still note when it would have
 (`Brew would end (stop off): …`), so you can see how it would have done.
 
@@ -130,11 +131,12 @@ EXTRACT) switches the moka off; the state line then reads **PREHEAT: time limit*
 from 1 to 60 minutes, or 0 for none. Profile replays end at their saved length instead,
 and the boiling point calibration has its own 5-minute limit.
 
-### Low water
+### Low water (on by default)
 
 Low water means the boiler **can't hold its pressure** any more. It is switched on with
-*End the extraction on low water* (settings page → Brew); off by default on a new board,
-on if an earlier version had a *low water ratio* set. It only ends a brew **while the
+*End the extraction on low water* (settings page → Brew) or *Stop on low water* (screen:
+gear → Info → Advanced), and on by default; a board where it was switched off and
+saved keeps it off. It only ends a brew **while the
 temperature is falling**, never while it climbs:
 
 - **Pressure gone:** the temperature falls faster than 0.08 °C/s (and speeds up) for

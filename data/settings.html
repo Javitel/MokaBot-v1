@@ -39,6 +39,7 @@
     <nav class="nav">
       <a href="./">Brew</a>
       <a href="settings" aria-current="page">Settings</a>
+      <a href="files" id="filesLink" hidden>Files</a>
       <a href="debug">Debug</a>
     </nav>
   </header>
@@ -442,6 +443,8 @@
             applyAccent(values.ButtonColor);
           }
           if (values.DeviceName) document.getElementById("topName").textContent = values.DeviceName;
+          // SD card files (boards with a card slot).
+          document.getElementById("filesLink").hidden = values.SdSlot !== 1;
         })
         .catch(console.error);
     }

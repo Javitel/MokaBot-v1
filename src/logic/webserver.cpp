@@ -16,6 +16,7 @@
 #include "logic/discovery.hpp"
 #include "logic/bleLink.hpp"
 #include "logic/httpsProxy.hpp"
+#include "logic/sdBrowser.hpp"
 #include <Update.h>
 #define HTTP_PORT 80
 // Device name: reachable as http://<name>.local (mDNS) and, on routers that
@@ -406,6 +407,8 @@ void serverStart(){
   server->on("/apple-touch-icon.png", HTTP_GET, sendTouchIcon);
   server->on("/manifest.json", HTTP_GET, sendManifest);
   server->on("/firmware", HTTP_POST, handleFirmwareUploadDone, handleFirmwareUploadData);
+  // SD card files (boards with a card slot).
+  sdBrowserRegister(server);
 
   if(beginServer()){
     IPAddress localIp = WiFi.localIP();

@@ -27,6 +27,7 @@
     <nav class="nav">
       <a href="./" aria-current="page">Brew</a>
       <a href="settings">Settings</a>
+      <a href="files" id="filesLink" hidden>Files</a>
       <a href="debug">Debug</a>
     </nav>
   </header>
@@ -438,6 +439,8 @@
         decimals = s.Decimals === 1;
         if (s.ButtonColor) applyAccent(s.ButtonColor);
         if (s.DeviceName) document.getElementById("deviceName").textContent = s.DeviceName;
+        // SD card files (boards with a card slot).
+        document.getElementById("filesLink").hidden = s.SdSlot !== 1;
         applyUnits();
       })
       .catch(console.error)

@@ -33,6 +33,8 @@ no filesystem image to upload.
 | `WAVESHARE-S3-TOUCH-LCD-3_5B-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5B | ✅ |
 | `WAVESHARE-S3-TOUCH-LCD-3_5-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5 | ✅ |
 | `JC3248W535-GAMES-MOKA` | JC3248W535 with the [easter eggs](#the-games-build) | ❌ |
+| `WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA` | Waveshare 3.5B with the [easter eggs](#the-games-build) | ❌ |
+| `WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA` | Waveshare 3.5 with the [easter eggs](#the-games-build) | ❌ |
 
 Each environment sets a `BOARD_*` flag that selects the board's driver in
 `src/devices/` and its pins in `src/devices/boardPins.hpp`.
@@ -92,29 +94,40 @@ previous release (`.github/app-changes.sh`).
 | `src/ui/` | The LVGL screen (`ui_Screen1.c`: pages, settings panel, profile list…), `ui_images.c` (generated). |
 | `data/` | The web pages: `brew.html` (`/`), `settings.html` (`/settings`), `index.html` (`/debug`), and their shared `style.css`. |
 | `android/`, `ios/`, `mobile/` | The apps and the bridge they share. |
-| `lib/` | Bundled libraries (ES8311 codec, Peanut-GB, doomgeneric, Wi-Fi provisioner). |
+| `lib/` | Bundled libraries (ES8311 codec, Peanut-GB, Wi-Fi provisioner). |
 | `tools/` | Generators, e.g. `make-boot-logo.py` for the boot logo. |
 | `flash.html` | The web installer. |
 
 ## The games build
 
-`JC3248W535-GAMES-MOKA` is the JC3248W535 with two easter eggs on the main screen:
+The games builds are the boards with an SD card slot plus an easter egg on the main
+screen. Swipe down for a Game Boy emulator
+([Peanut-GB](https://github.com/deltabeard/Peanut-GB), MIT) that plays original Game Boy
+`.gb` files from the root of the SD card. Two boards can link over ESP-NOW with a
+4-digit PIN.
 
-- **Swipe down:** a Game Boy emulator ([Peanut-GB](https://github.com/deltabeard/Peanut-GB),
-  MIT) for original Game Boy `.gb` files in the root of the SD card. Two boards can link
-  over ESP-NOW with a 4-digit PIN.
-- **Swipe up:** DOOM ([doomgeneric](https://github.com/ozkl/doomgeneric), GPL-2, in
-  `lib/doomgeneric/`). It needs your own `DOOM1.WAD` or `DOOM.WAD` on the SD card.
+| Environment | Board |
+|---|---|
+| `JC3248W535-GAMES-MOKA` | Guition JC3248W535 |
+| `WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5B |
+| `WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5 |
 
-Controls are on the touchscreen; swipe up on the picture to leave. It isn't part of the
-releases or the web installer:
+Controls are on the touchscreen; swipe up on the picture to leave. The games builds
+aren't part of the releases or the web installer, and an OTA update replaces them with
+the board's released firmware. Flash one over USB:
 
 ```sh
 pio run -e JC3248W535-GAMES-MOKA -t upload
+pio run -e WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA -t upload
+pio run -e WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA -t upload
 ```
 
+The Waveshare 3.5 sends the whole screen over a 40 MHz SPI bus (about 60 ms a frame),
+so it shows fewer frames than the QSPI boards. The game still runs at full speed and
+skips the frames that can't be shown.
+
 > [!NOTE]
-> No ROMs or WADs are included in this repository; `.gitignore` keeps them out.
+> No ROMs are included in this repository; `.gitignore` keeps them out.
 
 ## Contributing
 

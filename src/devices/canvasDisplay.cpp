@@ -1,4 +1,11 @@
+// Canvas boards (LVGL and the games), and the Waveshare 3.5 in the games
+// builds (the games only: its LVGL draws straight to the panel, see
+// boardGameCanvas() in waveshare-s3-touch-lcd-3.5.cpp).
+#if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B) || defined(BOARD_JC3248W535) || \
+    (defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35) && defined(MOKA_GAMEBOY))
 #if defined(BOARD_WAVESHARE_S3_TOUCH_LCD_35B) || defined(BOARD_JC3248W535)
+#define CANVAS_LVGL
+#endif
 
 #include "canvasDisplay.hpp"
 #include <Arduino.h>
@@ -9,6 +16,8 @@
 static Arduino_Canvas *gfx = nullptr;
 static uint16_t nativeW = 320, nativeH = 480;
 static uint8_t rotation = 1;
+
+#if defined(CANVAS_LVGL)
 
 // lv debugging can be set in lv_conf.h
 #if LV_USE_LOG != 0
@@ -54,10 +63,15 @@ void canvasDisplayBegin(Arduino_Canvas *canvas, uint16_t w, uint16_t h, uint8_t 
   lv_disp_drv_register(&disp);
 }
 
+#endif // CANVAS_LVGL
+
 // ---- Games -----------------------------------------------------------------
 
 Arduino_GFX *displayGameBegin() {
   touchInputStop();
+#if !defined(CANVAS_LVGL)
+  gfx = boardGameCanvas(&nativeW, &nativeH, &rotation);
+#endif
   return gfx;
 }
 
@@ -102,41 +116,6 @@ void displayGameBlit(const uint8_t *shades, int16_t srcW, int16_t srcH, int16_t 
         uint8_t base = inGame ? (column[(row >> 1) * srcW] & 0x03) : 4;
         *out = colors[mask[row]][base];
       }
-    }
-  }
-}
-
-void displayBlitIndexed(const uint8_t *src, int16_t srcW, int16_t srcH, const uint16_t *palette,
-                        int16_t dstY, int16_t dstH, const uint8_t *overlay, const uint8_t *columnHasOverlay,
-                        const uint16_t *idColours, const uint8_t *idModes) {
-  uint16_t *fb = gfx ? gfx->getFramebuffer() : nullptr;
-  if (!fb) return;
-  // Source row of each destination row (nearest), worked out once.
-  static int16_t rowOf[screenHeight];
-  static int16_t rowsFor = -1, srcRowsFor = -1;
-  if (rowsFor != dstH || srcRowsFor != srcH) {
-    for (int16_t r = 0; r < dstH && r < screenHeight; r++) rowOf[r] = (int32_t)r * srcH / dstH;
-    rowsFor = dstH;
-    srcRowsFor = srcH;
-  }
-  for (int16_t X = 0; X < screenWidth; X++) {
-    const uint8_t *column = src + ((int32_t)X * srcW / screenWidth) * srcH;
-    bool masked = columnHasOverlay && columnHasOverlay[X];
-    const uint8_t *mask = masked ? overlay + (int32_t)X * dstH : nullptr;
-    int step;
-    uint16_t *out = columnStart(fb, X, dstY, &step);
-    for (int16_t r = 0; r < dstH; r++, out += step) {
-      uint16_t colour = palette[column[rowOf[r]]];
-      if (mask && mask[r]) {
-        uint8_t id = mask[r];
-        uint16_t c = idColours[id];
-        switch (idModes[id]) {
-          case 1: colour = ((colour & 0xF7DE) >> 1) + ((c & 0xF7DE) >> 1); break;   // half and half
-          case 2: colour = (colour & 0xE79C) >> 2; break;                             // darken (outline)
-          default: colour = c; break;                                                 // solid (labels)
-        }
-      }
-      *out = colour;
     }
   }
 }

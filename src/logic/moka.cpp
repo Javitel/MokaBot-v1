@@ -411,10 +411,10 @@ double lowWaterBelow = 1.0;
 #define LOW_WATER_BELOW_MIN  0.5
 #define LOW_WATER_BELOW_MAX  10.0
 // The end conditions, on or off (saved). Off, a condition still logs what it
-// would have done ("Brew would end (stop off)"), for tuning. Low water was off
-// unless lowWaterRatio was set, which it follows until saved.
+// would have done ("Brew would end (stop off)"), for tuning. Both on until
+// switched off (settings page, or the screen's Info -> Advanced).
 bool overshootStopOn = true;
-bool lowWaterStopOn = false;
+bool lowWaterStopOn = true;
 // Gain ratio the serial log reports as low water when lowWaterRatio is 0.
 #define LOW_WATER_GAIN_LOG 1.3
 // Heater power while preheating and extracting, % of the full heater (saved
@@ -1059,7 +1059,7 @@ void recoverBrewSettings(){
   lowWaterHoldSeconds = clampLowWaterHold(MokaPreferences.getFloat("lowWaterHold", lowWaterHoldSeconds));
   lowWaterBelow = clampLowWaterBelow(MokaPreferences.getFloat("lowWaterBelow", lowWaterBelow));
   overshootStopOn = MokaPreferences.getBool("overshootStop", overshootStopOn);
-  lowWaterStopOn = MokaPreferences.getBool("lowWaterStop", lowWaterRatio > 0);
+  lowWaterStopOn = MokaPreferences.getBool("lowWaterStop", lowWaterStopOn);
   heaterPower = clampHeaterPower(MokaPreferences.getFloat("heaterPower", heaterPower));
   pidTuneOffset = clampPidTuneOffset(MokaPreferences.getFloat("pidTuneOffset", pidTuneOffset));
 

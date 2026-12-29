@@ -30,6 +30,12 @@
 
 void brewLogStart(void) {}
 void brewLogReleaseCard(void) {}
+bool brewLogHasSlot(void) { return false; }
+fs::FS *brewLogCardBegin(void) { return nullptr; }
+void brewLogCardEnd(void) {}
+uint64_t brewLogCardTotal(void) { return 0; }
+uint64_t brewLogCardFree(void) { return 0; }
+const char *brewLogCurrentFile(void) { return ""; }
 void brewLogf(const char *fmt, ...) {
   char line[BREW_LOG_LINE];
   va_list args;
@@ -77,6 +83,7 @@ static bool mountCard() {
 }
 static void unmountCard() { SD_MMC.end(); }
 static uint64_t freeBytes() { return SD_MMC.totalBytes() - SD_MMC.usedBytes(); }
+static uint64_t totalBytes() { return SD_MMC.totalBytes(); }
 #else
 static SPIClass sdSpi(HSPI);
 static fs::FS &card = SD;
@@ -88,6 +95,7 @@ static bool mountCard() {
 }
 static void unmountCard() { SD.end(); sdSpi.end(); }
 static uint64_t freeBytes() { return SD.totalBytes() - SD.usedBytes(); }
+static uint64_t totalBytes() { return SD.totalBytes(); }
 #endif
 
 static size_t ringUsed() {
@@ -265,6 +273,31 @@ void brewLogReleaseCard(void) {
   ringDiscard();
   xSemaphoreGive(cardLock);
 }
+
+bool brewLogHasSlot(void) { return true; }
+
+fs::FS *brewLogCardBegin(void) {
+  if (!cardLock) return nullptr;
+  xSemaphoreTake(cardLock, portMAX_DELAY);
+  if (!mounted) mounted = mountCard();
+  if (!mounted) {
+    xSemaphoreGive(cardLock);
+    return nullptr;
+  }
+  return &card;
+}
+
+void brewLogCardEnd(void) {
+  if (mounted && !fileOpen) {
+    unmountCard();
+    mounted = false;
+  }
+  xSemaphoreGive(cardLock);
+}
+
+uint64_t brewLogCardTotal(void) { return totalBytes(); }
+uint64_t brewLogCardFree(void) { return freeBytes(); }
+const char *brewLogCurrentFile(void) { return fileOpen ? filePath : ""; }
 
 static void writerTask(void *param) {
   int lastStatus = 0;

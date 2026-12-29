@@ -18,6 +18,9 @@
 #include "es8311Codec.hpp"
 #include "boardPins.hpp"
 #include "i2cRecover.hpp"
+#if defined(MOKA_GAMEBOY)
+#include "canvasDisplay.hpp"
+#endif
 
 // Pins from Waveshare's Arduino demos for this board (ESP32-S3-Touch-LCD-3.5
 // demo, examples 01_audio_out, 04_es8311_example, 11_lvgl_arduino_v8).
@@ -165,6 +168,32 @@ void displayInit() {
 
   touchInputBegin(BOARD_TOUCH_POLL_MS);
 }
+
+#if defined(MOKA_GAMEBOY)
+// The games draw into a full-frame canvas (canvasDisplay.cpp), made when one
+// starts: 300 KB of PSRAM that MokaBot does not otherwise need (the board
+// restarts when the player leaves). The canvas holds the frame in the
+// panel's portrait order, so the panel goes back to rotation 0 and the
+// canvas turns it, as on the 3.5B. A full frame takes ~60 ms over the 40 MHz
+// SPI bus, so fewer frames are shown than on the QSPI boards; the games
+// still run at full speed (frames are skipped).
+Arduino_Canvas *boardGameCanvas(uint16_t *nativeW, uint16_t *nativeH, uint8_t *rotation) {
+  static Arduino_Canvas *canvas = nullptr;
+  if (!canvas) {
+    canvas = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, gfx, 0, 0, DISPLAY_ROTATION);
+    if (!canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+      Serial.println("Games: no memory for the screen canvas, restarting");
+      delay(100);
+      ESP.restart();
+    }
+    gfx->setRotation(0);
+  }
+  *nativeW = LCD_WIDTH;
+  *nativeH = LCD_HEIGHT;
+  *rotation = DISPLAY_ROTATION;
+  return canvas;
+}
+#endif
 
 bool boardBeepBegin() {
   if (!es8311CodecBegin(I2S_BEEP_SAMPLE_RATE, BEEP_VOLUME)) return false;

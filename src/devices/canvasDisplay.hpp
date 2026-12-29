@@ -20,6 +20,11 @@ void canvasDisplayBegin(Arduino_Canvas *canvas, uint16_t nativeW, uint16_t nativ
 
 // ---- Games (src/games/) ----
 
+// Board hook for a board whose LVGL draws straight to the panel (the
+// Waveshare 3.5): makes the games' canvas, and gives its panel's portrait
+// size and the canvas rotation, as canvasDisplayBegin() takes them.
+Arduino_Canvas *boardGameCanvas(uint16_t *nativeW, uint16_t *nativeH, uint8_t *rotation);
+
 // Stops the LVGL touch task (the game reads the controller itself, see
 // displayReadTouchPoints() in touchInput.hpp) and returns the canvas (480x320
 // landscape) to draw on directly; flush() pushes it to the panel.
@@ -38,13 +43,3 @@ void displayGameBlit(const uint8_t *shades, int16_t srcW, int16_t srcH, int16_t 
                      const uint8_t *overlay, const uint8_t *columnHasOverlay,
                      const uint16_t (*colors)[5], bool redrawAll);
 
-// Draws an 8-bit srcW x srcH picture (stored column by column, srcH bytes per
-// column, so each screen column reads straight through memory; palette: 256
-// RGB565 colours) stretched to the full screen width and dstH rows from row
-// dstY, into the canvas. overlay (screenWidth columns of dstH ids, column by
-// column; columns without any id flagged 0 in columnHasOverlay) puts controls
-// on top: id k is drawn with idColours[k] mixed by idModes[k] (1: half
-// picture, half colour; 2: darkened picture; other: solid colour).
-void displayBlitIndexed(const uint8_t *src, int16_t srcW, int16_t srcH, const uint16_t *palette,
-                        int16_t dstY, int16_t dstH, const uint8_t *overlay, const uint8_t *columnHasOverlay,
-                        const uint16_t *idColours, const uint8_t *idModes);

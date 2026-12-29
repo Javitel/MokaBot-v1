@@ -160,7 +160,7 @@ undoes them.
 | **Screen** | Button colour (hue wheel and shade), backlight 5–100 %. |
 | **Sound** | Volume 0–100 % (0 = no beeps), beep tone 500–4000 Hz. Release a slider to hear it. |
 | **Brew** | Default brewing mode (the one shown at boot); which modes are shown; units °C / °F; numbers with or without decimals. |
-| **Info** | The help pages (◀ ▶), then the board name and firmware version. |
+| **Info** | The help pages (◀ ▶), then the board name and firmware version. The last page, **Advanced**: turn it on to switch the automatic stops of an extraction (*Stop on overshoot*, *Stop on low water*) on or off. |
 
 The same settings are on the settings page (Display tab). See
 [Web pages & apps](web-and-apps.md#settings-page).

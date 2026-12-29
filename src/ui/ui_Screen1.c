@@ -7,7 +7,6 @@
 #include <math.h>
 #include "logic/webserver.hpp"
 #include "games/gameboy.hpp"
-#include "games/doom.hpp"
 #include "nvs.h"
 #include "devices/beep.hpp"
 #include "devices/display.hpp"
@@ -25,6 +24,7 @@
 #define UI_NVS_TONE_KEY "beepHz"
 #define UI_NVS_MODES_KEY "modes"
 #define UI_NVS_BOOT_MODE_KEY "bootMode"
+#define UI_NVS_ADVANCED_KEY "advanced"
 
 //orange
 uint32_t color = 0xeb9039; 
@@ -108,6 +108,11 @@ static uint32_t colorBeforeEdit;
 static uint8_t backlightBeforeEdit, volumeBeforeEdit, bootPageBeforeEdit, modesBeforeEdit;
 static uint16_t toneBeforeEdit;
 static bool fahrenheitBeforeEdit, decimalsBeforeEdit;
+// Info tab, last page: "Advanced" shows the switches of the automatic stops
+// (overshoot, low water; moka.cpp). Applied on Save, like the rest.
+static bool advancedShown = false;
+static bool advancedBeforeEdit;
+static bool overshootStopEdit, lowWaterStopEdit;
 
 static void update_settings_tabs(void);
 static void show_modes(void);
@@ -129,6 +134,12 @@ static void show_extract_targets(void);
 static lv_obj_t * ui_HelpTitle;
 static lv_obj_t * ui_HelpText;
 static lv_obj_t * ui_HelpScroll;
+static lv_obj_t * ui_AdvancedBox;        // the last Info page, in place of the help text
+static lv_obj_t * ui_AdvancedSwitch;
+static lv_obj_t * ui_StopsBox;           // the stop switches, shown while advanced is on
+static lv_obj_t * ui_OvershootSwitch;
+static lv_obj_t * ui_LowWaterSwitch;
+static lv_obj_t * ui_AdvancedHint;
 static void help_show_page(int page);
 static void help_button_event(lv_event_t * e);
 
@@ -155,6 +166,10 @@ static void apply_button_color(lv_color_t c)
     }
     lv_obj_set_style_bg_color(ui_UnitsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_set_style_bg_color(ui_DecimalsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_t * switches[] = { ui_AdvancedSwitch, ui_OvershootSwitch, ui_LowWaterSwitch };
+    for(size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++) {
+        if(switches[i]) lv_obj_set_style_bg_color(switches[i], c, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    }
     update_settings_tabs();
     show_modes();
     if(ui_ModeTabs[0]) update_mode_tabs();
@@ -248,6 +263,7 @@ void ui_load_preferences(void)
     uint32_t saved;
     if(nvs_read_u32(UI_NVS_COLOR_KEY, &saved)) color = saved;
     if(nvs_read_u32(UI_NVS_DECIMALS_KEY, &saved)) showDecimals = saved != 0;
+    if(nvs_read_u32(UI_NVS_ADVANCED_KEY, &saved)) advancedShown = saved != 0;
     if(nvs_read_u32(UI_NVS_FAHRENHEIT_KEY, &saved)) useFahrenheit = saved != 0;
     if(nvs_read_u32(UI_NVS_MODES_KEY, &saved)) modesShown = saved;
     if(nvs_read_u32(UI_NVS_BOOT_MODE_KEY, &saved)) bootPage = saved;
@@ -518,6 +534,39 @@ static void decimals_switch_event(lv_event_t * e)
     show_units();
 }
 
+// Advanced page: the stop switches show only while "Advanced" is on.
+static void show_advanced(void)
+{
+    if(!ui_AdvancedSwitch) return;
+    if(advancedShown) lv_obj_add_state(ui_AdvancedSwitch, LV_STATE_CHECKED);
+    else lv_obj_clear_state(ui_AdvancedSwitch, LV_STATE_CHECKED);
+    if(overshootStopEdit) lv_obj_add_state(ui_OvershootSwitch, LV_STATE_CHECKED);
+    else lv_obj_clear_state(ui_OvershootSwitch, LV_STATE_CHECKED);
+    if(lowWaterStopEdit) lv_obj_add_state(ui_LowWaterSwitch, LV_STATE_CHECKED);
+    else lv_obj_clear_state(ui_LowWaterSwitch, LV_STATE_CHECKED);
+    if(advancedShown) lv_obj_clear_flag(ui_StopsBox, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(ui_StopsBox, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(ui_AdvancedHint, advancedShown ?
+                      "A stop switched off lets the brew go on; the brew log still notes when it would have "
+                      "stopped. Save to apply." :
+                      "Turn on to switch the automatic stops of an extraction (overshoot, low water) on or off.");
+    lv_obj_align(ui_AdvancedHint, LV_ALIGN_TOP_LEFT, 0, advancedShown ? 130 : 44);
+}
+
+// User data: 0 advanced, 1 overshoot stop, 2 low water stop.
+static void advanced_switch_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    beep();
+    bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    switch((int)(intptr_t)lv_event_get_user_data(e)) {
+        case 0: advancedShown = on; break;
+        case 1: overshootStopEdit = on; break;
+        default: lowWaterStopEdit = on; break;
+    }
+    show_advanced();
+}
+
 static void close_settings_panel(void)
 {
     lv_obj_add_flag(ui_SettingsPanel, LV_OBJ_FLAG_HIDDEN);
@@ -538,6 +587,10 @@ static void settings_save_event(lv_event_t * e)
     nvs_write_u32(UI_NVS_BOOT_MODE_KEY, bootPage);
     nvs_write_u32(UI_NVS_FAHRENHEIT_KEY, useFahrenheit);
     nvs_write_u32(UI_NVS_DECIMALS_KEY, showDecimals);
+    nvs_write_u32(UI_NVS_ADVANCED_KEY, advancedShown);
+    // The stops are moka settings (saved by moka.cpp); only when changed.
+    if(overshootStopEdit != getOvershootStop()) setOvershootStop(overshootStopEdit);
+    if(lowWaterStopEdit != getLowWaterStop()) setLowWaterStop(lowWaterStopEdit);
     close_settings_panel();
     // The page shown now may just have been hidden.
     leave_hidden_page();
@@ -559,6 +612,7 @@ static void settings_cancel_event(lv_event_t * e)
     modesShown = modesBeforeEdit;
     useFahrenheit = fahrenheitBeforeEdit;
     showDecimals = decimalsBeforeEdit;
+    advancedShown = advancedBeforeEdit;   // the stop switches are only applied on Save
     close_settings_panel();
 }
 
@@ -736,6 +790,36 @@ static void create_settings_panel(void)
     ui_HelpText = lv_label_create(ui_HelpScroll);
     lv_obj_set_width(ui_HelpText, 312);
     lv_label_set_long_mode(ui_HelpText, LV_LABEL_LONG_WRAP);
+    // The last page: Advanced, and the stop switches it shows.
+    ui_AdvancedBox = lv_obj_create(page);
+    lv_obj_remove_style_all(ui_AdvancedBox);
+    lv_obj_set_size(ui_AdvancedBox, 322, 182);
+    lv_obj_set_pos(ui_AdvancedBox, 0, 42);
+    lv_obj_clear_flag(ui_AdvancedBox, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui_AdvancedBox, LV_OBJ_FLAG_HIDDEN);
+    static const char * const switchNames[3] = { "Advanced", "Stop on overshoot", "Stop on low water" };
+    lv_obj_t ** switchObjs[3] = { &ui_AdvancedSwitch, &ui_OvershootSwitch, &ui_LowWaterSwitch };
+    ui_StopsBox = lv_obj_create(ui_AdvancedBox);
+    lv_obj_remove_style_all(ui_StopsBox);
+    lv_obj_set_size(ui_StopsBox, 322, 86);
+    lv_obj_set_pos(ui_StopsBox, 0, 44);
+    lv_obj_clear_flag(ui_StopsBox, LV_OBJ_FLAG_SCROLLABLE);
+    for(int i = 0; i < 3; i++) {
+        lv_obj_t * parent = i == 0 ? ui_AdvancedBox : ui_StopsBox;
+        lv_coord_t y = i == 0 ? 0 : (i - 1) * 42;
+        lv_obj_t * label = lv_label_create(parent);
+        lv_label_set_text(label, switchNames[i]);
+        lv_obj_set_pos(label, 0, y + 6);
+        lv_obj_t * sw = lv_switch_create(parent);
+        lv_obj_set_size(sw, 60, 32);
+        lv_obj_set_pos(sw, 250, y);
+        lv_obj_add_event_cb(sw, advanced_switch_event, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
+        *switchObjs[i] = sw;
+    }
+    ui_AdvancedHint = lv_label_create(ui_AdvancedBox);
+    lv_obj_set_width(ui_AdvancedHint, 312);
+    lv_label_set_long_mode(ui_AdvancedHint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(ui_AdvancedHint, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
     lv_obj_t * board = lv_label_create(page);
     lv_obj_set_width(board, 322);
     lv_label_set_long_mode(board, LV_LABEL_LONG_WRAP);
@@ -780,6 +864,10 @@ static void settings_open_event(lv_event_t * e)
     modesBeforeEdit = modesShown;
     fahrenheitBeforeEdit = useFahrenheit;
     decimalsBeforeEdit = showDecimals;
+    advancedBeforeEdit = advancedShown;
+    overshootStopEdit = getOvershootStop();
+    lowWaterStopEdit = getLowWaterStop();
+    show_advanced();
     show_units();
     // Backdrop over the screen, panel over the backdrop.
     lv_obj_move_foreground(ui_SettingsBackdrop);
@@ -1684,10 +1772,21 @@ static const char * const HELP_TEXTS[] = {
 
 static int helpPage = 0;
 
+// The help pages, then the Advanced page (the last one).
 static void help_show_page(int page)
 {
-    helpPage = (page + HELP_PAGES) % HELP_PAGES;
-    lv_label_set_text_fmt(ui_HelpTitle, "%s  %d/%d", HELP_TITLES[helpPage], helpPage + 1, HELP_PAGES);
+    const int pages = HELP_PAGES + 1;
+    helpPage = (page + pages) % pages;
+    if(helpPage == HELP_PAGES) {
+        lv_label_set_text_fmt(ui_HelpTitle, "Advanced  %d/%d", pages, pages);
+        lv_obj_add_flag(ui_HelpScroll, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(ui_AdvancedBox, LV_OBJ_FLAG_HIDDEN);
+        show_advanced();
+        return;
+    }
+    lv_obj_add_flag(ui_AdvancedBox, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(ui_HelpScroll, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text_fmt(ui_HelpTitle, "%s  %d/%d", HELP_TITLES[helpPage], helpPage + 1, pages);
     lv_label_set_text(ui_HelpText, HELP_TEXTS[helpPage]);
     lv_obj_scroll_to_y(ui_HelpScroll, 0, LV_ANIM_OFF);
 }
@@ -2354,8 +2453,6 @@ static void screen_gesture_event(lv_event_t * e)
     else if(dir == LV_DIR_RIGHT) switch_page(-1);
     // Easter egg (boards with an SD card): swipe down for the Game Boy.
     else if(dir == LV_DIR_BOTTOM) gameboyOpen();
-    // Swipe up: DOOM (games build only).
-    else if(dir == LV_DIR_TOP) doomOpen();
     else return;
     // The swipe must not also count as a click on the button it started on.
     lv_indev_wait_release(lv_indev_get_act());

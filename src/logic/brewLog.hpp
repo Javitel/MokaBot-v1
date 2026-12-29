@@ -32,6 +32,23 @@ void brewLogf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // it themselves). Logging starts again with the next brew.
 void brewLogReleaseCard(void);
 
+// True on boards with a card slot (BOARD_SD_MMC / BOARD_SD_SPI).
+bool brewLogHasSlot(void);
+
 #ifdef __cplusplus
 }
+
+// The card for the web file browser (sdBrowser.cpp): mounted, with the brew
+// log held off until brewLogCardEnd() (its lines wait in memory meanwhile).
+// Null without a card or slot; then brewLogCardEnd() must not be called.
+#include <FS.h>
+fs::FS *brewLogCardBegin(void);
+// Gives the card back; unmounted again unless a brew is being written, so
+// the card can be taken out.
+void brewLogCardEnd(void);
+// Between brewLogCardBegin() and brewLogCardEnd(): the card's size and free
+// space, and the brew file being written ("" when none; not to be deleted).
+uint64_t brewLogCardTotal(void);
+uint64_t brewLogCardFree(void);
+const char *brewLogCurrentFile(void);
 #endif

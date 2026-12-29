@@ -1,0 +1,266 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+  <title>MokaBot Files</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121010">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    try { var a = localStorage.getItem("mokabot.accent"); if (a) document.documentElement.style.setProperty("--accent", a); } catch (e) {}
+  </script>
+  <style>
+    .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-family: ui-monospace, monospace; }
+    .crumbs a { cursor: pointer; }
+    .files { width: 100%; border-collapse: collapse; }
+    .files td { padding: 8px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
+    .files td.size { text-align: right; white-space: nowrap; color: var(--muted); }
+    .files td.acts { text-align: right; white-space: nowrap; }
+    .files td.name { word-break: break-all; }
+    .files .dir { cursor: pointer; font-weight: 600; }
+    .files .flagged { color: var(--orange); }
+    .files .writing { color: var(--green); font-size: 0.85em; }
+    .acts .btn { padding: 4px 10px; font-size: 0.85em; margin-left: 4px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #message { min-height: 1.4em; }
+    #message.error { color: var(--red); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span>MokaBot <small id="topName"></small></div>
+    <nav class="nav">
+      <a href="./">Brew</a>
+      <a href="settings">Settings</a>
+      <a href="files" aria-current="page">Files</a>
+      <a href="debug">Debug</a>
+    </nav>
+  </header>
+
+  <main>
+    <fieldset>
+      <legend>Saved brews</legend>
+      <p class="hint">Every brew is saved on the SD card in <code>/mokabot</code> (see the brewing guide).
+        Download them all to analyse them, or delete them to start over.</p>
+      <div class="toolbar">
+        <a class="btn btn-primary" id="zipBrews" href="/sd/zip?path=%2Fmokabot">Download all brews (.zip)</a>
+        <button type="button" class="btn btn-danger" id="purge">Delete all brews</button>
+        <span class="muted" id="brewCount"></span>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>SD card</legend>
+      <div class="crumbs" id="crumbs"></div>
+      <p class="muted" id="space"></p>
+      <div class="toolbar">
+        <button type="button" class="btn" id="up">Up</button>
+        <button type="button" class="btn" id="refresh">Refresh</button>
+        <button type="button" class="btn" id="mkdir">New folder</button>
+        <a class="btn" id="zipHere" href="#">Download folder (.zip)</a>
+        <label class="btn" for="upload">Upload files</label>
+        <input type="file" id="upload" multiple hidden>
+      </div>
+      <p id="message"></p>
+      <progress id="progress" max="100" value="0" hidden></progress>
+      <table class="files"><tbody id="list"></tbody></table>
+    </fieldset>
+  </main>
+
+  <script>
+    var path = "/mokabot";
+    var listEl = document.getElementById("list");
+    var messageEl = document.getElementById("message");
+
+    function say(text, error) {
+      messageEl.textContent = text || "";
+      messageEl.className = error ? "error" : "";
+    }
+    function join(dir, name) { return dir === "/" ? "/" + name : dir + "/" + name; }
+    function q(p) { return encodeURIComponent(p); }
+    function size(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " kB";
+      if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB";
+      return (bytes / 1073741824).toFixed(2) + " GB";
+    }
+    function textOf(r) {
+      return r.text().then(function (t) { if (!r.ok) throw new Error(t || ("Error " + r.status)); return t; });
+    }
+    function viewable(name) { return /\.(log|txt|csv|json|md|ini|cfg|png|jpe?g|bmp)$/i.test(name); }
+    function button(label, cls, action) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "btn" + (cls ? " " + cls : ""); b.textContent = label;
+      b.addEventListener("click", action);
+      return b;
+    }
+    function link(label, href, cls) {
+      var a = document.createElement("a");
+      a.className = "btn" + (cls ? " " + cls : ""); a.textContent = label; a.href = href;
+      return a;
+    }
+
+    function showCrumbs() {
+      var el = document.getElementById("crumbs");
+      el.textContent = "";
+      var parts = path === "/" ? [] : path.slice(1).split("/");
+      var root = document.createElement("a");
+      root.textContent = "SD card";
+      root.addEventListener("click", function () { open("/"); });
+      el.appendChild(root);
+      parts.forEach(function (part, k) {
+        el.appendChild(document.createTextNode(" / "));
+        var a = document.createElement("a");
+        a.textContent = part;
+        var target = "/" + parts.slice(0, k + 1).join("/");
+        a.addEventListener("click", function () { open(target); });
+        el.appendChild(a);
+      });
+      document.getElementById("up").disabled = path === "/";
+      document.getElementById("zipHere").href = "/sd/zip?path=" + q(path);
+    }
+
+    function open(target) {
+      path = target;
+      showCrumbs();
+      say("Reading the card...");
+      fetch("/sd/list?path=" + q(path))
+        .then(function (r) {
+          if (r.status === 404 && path !== "/") { open("/"); return null; }
+          if (!r.ok) return textOf(r);
+          return r.json();
+        })
+        .then(function (data) { if (data && typeof data === "object") show(data); })
+        .catch(function (e) { listEl.textContent = ""; say(e.message, true); });
+    }
+
+    function show(data) {
+      say("");
+      document.getElementById("space").textContent =
+        size(data.free) + " free of " + size(data.total);
+      var entries = data.entries.slice().sort(function (a, b) {
+        if (a.dir !== b.dir) return a.dir ? -1 : 1;
+        return a.name.localeCompare(b.name, undefined, { numeric: true });
+      });
+      if (path === "/mokabot") {
+        var brews = entries.filter(function (e) { return !e.dir && /^brew-.*\.log$/.test(e.name); }).length;
+        document.getElementById("brewCount").textContent = brews + (brews === 1 ? " brew" : " brews");
+      }
+      listEl.textContent = "";
+      if (!entries.length) {
+        var tr = listEl.insertRow(); var td = tr.insertCell();
+        td.colSpan = 3; td.className = "muted"; td.textContent = "Empty folder";
+      }
+      entries.forEach(function (e) {
+        var full = join(path, e.name);
+        var tr = listEl.insertRow();
+        var name = tr.insertCell(); name.className = "name";
+        var sz = tr.insertCell(); sz.className = "size";
+        var acts = tr.insertCell(); acts.className = "acts";
+        if (e.dir) {
+          var d = document.createElement("span");
+          d.className = "dir"; d.textContent = "📁 " + e.name;
+          d.addEventListener("click", function () { open(full); });
+          name.appendChild(d);
+          acts.appendChild(link("Zip", "/sd/zip?path=" + q(full)));
+        }
+        else {
+          name.textContent = e.name;
+          if (/-flagged\.log$/.test(e.name)) name.className += " flagged";
+          if (full === data.current) {
+            var w = document.createElement("span");
+            w.className = "writing"; w.textContent = "  (saving now)";
+            name.appendChild(w);
+          }
+          sz.textContent = size(e.size);
+          if (viewable(e.name)) {
+            var v = link("View", "/sd/file?view=1&path=" + q(full)); v.target = "_blank";
+            acts.appendChild(v);
+          }
+          acts.appendChild(link("Download", "/sd/file?path=" + q(full)));
+        }
+        if (full !== data.current) {
+          acts.appendChild(button("Delete", "btn-danger", function () {
+            if (!confirm("Delete " + full + "?")) return;
+            fetch("/sd/delete?path=" + q(full), { method: "POST" })
+              .then(textOf).then(function () { open(path); })
+              .catch(function (err) { say(err.message, true); });
+          }));
+        }
+      });
+    }
+
+    document.getElementById("up").addEventListener("click", function () {
+      open(path.lastIndexOf("/") > 0 ? path.slice(0, path.lastIndexOf("/")) : "/");
+    });
+    document.getElementById("refresh").addEventListener("click", function () { open(path); });
+    document.getElementById("mkdir").addEventListener("click", function () {
+      var name = prompt("Folder name");
+      if (!name) return;
+      if (/[\/\\]|\.\./.test(name)) { say("A folder name can't contain / \\ or ..", true); return; }
+      fetch("/sd/mkdir?path=" + q(join(path, name)), { method: "POST" })
+        .then(textOf).then(function () { open(path); })
+        .catch(function (e) { say(e.message, true); });
+    });
+
+    document.getElementById("purge").addEventListener("click", function () {
+      if (!confirm("Delete every saved brew in /mokabot? This can't be undone.")) return;
+      fetch("/sd/purge", { method: "POST" })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          var d = res.d, text = d.deleted + (d.deleted === 1 ? " brew deleted" : " brews deleted");
+          if (d.kept) text += "; the brew being saved now was kept";
+          if (d.failed) text += "; " + d.failed + " could not be deleted";
+          if (path === "/mokabot") open(path);
+          say(text, !res.ok);
+        })
+        .catch(function (e) { say(e.message || "No SD card", true); });
+    });
+
+    // Uploads go one file at a time (XMLHttpRequest for the progress bar).
+    document.getElementById("upload").addEventListener("change", function () {
+      var files = Array.prototype.slice.call(this.files);
+      this.value = "";
+      var progress = document.getElementById("progress");
+      var done = 0;
+      function next() {
+        if (done >= files.length) {
+          progress.hidden = true;
+          say(done + (done === 1 ? " file uploaded" : " files uploaded"));
+          open(path);
+          return;
+        }
+        var file = files[done];
+        var form = new FormData();
+        form.append("file", file, file.name);
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", "/sd/upload?dir=" + q(path));
+        xhr.upload.onprogress = function (e) {
+          if (e.lengthComputable) progress.value = Math.round(e.loaded * 100 / e.total);
+        };
+        xhr.onload = function () {
+          if (xhr.status !== 200) { progress.hidden = true; say(file.name + ": " + xhr.responseText, true); open(path); return; }
+          done++;
+          next();
+        };
+        xhr.onerror = function () { progress.hidden = true; say(file.name + ": upload failed", true); };
+        progress.hidden = false; progress.value = 0;
+        say("Uploading " + file.name + " (" + (done + 1) + " of " + files.length + ")...");
+        xhr.send(form);
+      }
+      if (files.length) next();
+    });
+
+    fetch("/settingsInfo")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s) return;
+        if (s.DeviceName) document.getElementById("topName").textContent = s.DeviceName;
+        if (s.ButtonColor) document.documentElement.style.setProperty("--accent", s.ButtonColor);
+      })
+      .catch(console.error);
+    open(path);
+  </script>
+</body>
+</html>

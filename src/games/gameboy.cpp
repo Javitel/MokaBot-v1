@@ -14,8 +14,7 @@
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
-#include <SPI.h>
-#include <SD.h>
+#include <FS.h>
 #include <Arduino_GFX_Library.h>
 #include "gameboy.hpp"
 #include "gameboyCore.h"
@@ -25,18 +24,11 @@
 #include "devices/canvasDisplay.hpp"
 #include "devices/touchInput.hpp"
 #include "logic/moka.hpp"
-#include "logic/brewLog.hpp"
+#include "gameSd.hpp"
 #include "taskCores.hpp"
 #include "ui/ui.h"
 
 extern SemaphoreHandle_t lvglMutex;   // main.cpp
-
-// SD card on its own SPI bus (the display uses SPI2 for QSPI).
-#define SD_CS    10
-#define SD_MOSI  11
-#define SD_SCK   12
-#define SD_MISO  13
-#define SD_HZ    20000000
 
 #define MAX_ROMS        64
 #define MAX_ROM_BYTES   (8UL * 1024 * 1024)   // largest Game Boy cartridge
@@ -84,7 +76,7 @@ extern SemaphoreHandle_t lvglMutex;   // main.cpp
 
 static Arduino_GFX *gfx = nullptr;
 static void waitDisplayIdle();
-static SPIClass sdSpi(HSPI);
+static fs::FS *sd = nullptr;   // the SD card (gameSd.hpp)
 static volatile bool running = false;
 
 static uint16_t rgb565(uint32_t rgb) {
@@ -412,7 +404,7 @@ static void leave() {
   gfx->fillScreen(COLOR_BG);
   centredText("Back to MokaBot...", 240, 160, 2, COLOR_TEXT);
   gfx->flush();
-  SD.end();
+  gameSdEnd();
   delay(300);
   ESP.restart();
 }
@@ -442,7 +434,7 @@ static bool isRomName(const String &name) {
 
 static void scanRoms() {
   romCount = 0;
-  File root = SD.open("/");
+  File root = sd->open("/");
   if (!root) return;
   for (File entry = root.openNextFile(); entry && romCount < MAX_ROMS; entry = root.openNextFile()) {
     String name = entry.name();
@@ -763,7 +755,7 @@ static String savePath;
 static char loadError[96] = "";
 
 static bool loadRom(const String &path, size_t listedSize, size_t *size) {
-  File file = SD.open(path, FILE_READ);
+  File file = sd->open(path, FILE_READ);
   if (!file) {
     snprintf(loadError, sizeof(loadError), "Could not open %s", path.c_str());
     return false;
@@ -801,7 +793,7 @@ static bool loadRom(const String &path, size_t listedSize, size_t *size) {
 }
 
 static void loadSave() {
-  File file = SD.open(savePath);
+  File file = sd->open(savePath);
   if (!file) return;
   if (file.size() == cartRamSize) file.read(cartRam, cartRamSize);
   file.close();
@@ -809,7 +801,7 @@ static void loadSave() {
 
 static void writeSave() {
   if (!cartRam || !cartRamSize) return;
-  File file = SD.open(savePath, FILE_WRITE);
+  File file = sd->open(savePath, FILE_WRITE);
   if (!file) return;
   file.write(cartRam, cartRamSize);
   file.close();
@@ -969,9 +961,8 @@ static void gameTask(void *param) {
   setColours();
   loadSavedPin();
 
-  brewLogReleaseCard();   // the brew log may have the card mounted
-  sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  if (!SD.begin(SD_CS, sdSpi, SD_HZ)) {
+  sd = gameSdBegin("/sd");
+  if (!sd) {
     showMessage("No SD card", "Insert a FAT32 card with .gb files in its main folder.");
     waitTapThenLeave();
   }

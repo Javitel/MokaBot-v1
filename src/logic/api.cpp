@@ -5,6 +5,7 @@
 #include "logic/ota.hpp"
 #include "logic/brewHistory.hpp"
 #include "logic/webserver.hpp"
+#include "logic/brewLog.hpp"
 
 const char *const API_GET_PATHS[] = {
   "/temperature", "/brewInfo", "/brewHistory", "/brewSlots", "/brewSlot",
@@ -194,6 +195,8 @@ static String retrieveSettings() {
   appendJson(json, "LowWaterRatio", getLowWaterRatio(), 1);
   appendJson(json, "OvershootStop", getOvershootStop() ? 1 : 0, 0);
   appendJson(json, "LowWaterStop", getLowWaterStop() ? 1 : 0, 0);
+  // The board has an SD card slot: the pages link to /files.
+  appendJson(json, "SdSlot", brewLogHasSlot() ? 1 : 0, 0);
   appendJson(json, "LowWaterHold", getLowWaterHold(), 0);
   // Celsius; the page shows it in Fahrenheit when the screen uses it.
   appendJson(json, "LowWaterBelow", getLowWaterBelow(), 1);

@@ -18,6 +18,7 @@
 #include <Arduino.h>
 #include "sdkconfig.h"
 #include "logic/moka.hpp"
+#include "logic/sdBrowser.hpp"
 #include "logic/pressureSensor.hpp"
 #include "logic/webserver.hpp"
 #include "logic/brewHistory.hpp"
@@ -550,8 +551,13 @@ void setup() {
 //   pid?              prints them
 //   mem               prints the free memory (internal RAM and PSRAM)
 //   bmp               prints the BMP280's registers and readings
+//   sd ls [/dir], sd get /file   the SD card's files (sdBrowser.hpp)
 // The moka's PIDLOG lines (see pidUpdate in moka.cpp) show the result.
 static void serialCommand(const char *line){
+  if(strncmp(line, "sd ", 3) == 0){
+    sdSerialCommand(line + 3);
+    return;
+  }
   if(strcmp(line, "bmp") == 0){
     printBmpDiagnostics();
     return;
