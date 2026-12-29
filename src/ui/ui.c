@@ -96,7 +96,7 @@ void ui_note_long_press(void)
 {
     longPressSeen = true;
     lastLongPressTick = lv_tick_get();
-    beepDouble();
+    beepLong();
 }
 
 

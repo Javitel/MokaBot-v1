@@ -128,7 +128,23 @@ What it ignores, so a normal brew isn't stopped:
 A preheat or an extraction that has run for **5 minutes** (counted from PREHEAT /
 EXTRACT) switches the moka off; the state line then reads **PREHEAT: time limit** or
 **ENDED: time limit**. Each limit is set on the settings page (Brew → Time limits),
-from 1 to 60 minutes, or 0 for none. Profile replays end at their saved length instead,
+from 1 to 60 minutes, or 0 for none.
+
+At the **extraction** limit the screen and the brew page (browser and apps) first ask
+**Still brewing?**, with three beeps, the extraction time, the temperature against the
+target and the heater load. The state line reads `STILL BREWING? 10 s`.
+
+- **+30 s** gives it 30 more seconds (*More time per answer*, 10–600 s), then it asks
+  again.
+- **Manual** hands the brew to you: no time limit and no automatic stops (overshoot,
+  low water) until you switch it off. The state line reads **MANUAL**, and the brew log
+  marks the brew with a `MANUAL` line; stops it would have made are logged as
+  `Brew would end (manual)`.
+- **Stop**, or no answer within **10 s**, ends the brew (**ENDED: time limit**).
+
+*Ask before stopping the extraction at its time limit* (settings page → Brew → Time
+limits, on by default) switches the question off: the extraction then stops at the limit
+right away. The preheat limit never asks. Profile replays end at their saved length instead,
 and the boiling point calibration has its own 5-minute limit.
 
 ### Low water (on by default)

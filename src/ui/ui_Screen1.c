@@ -5,6 +5,7 @@
 
 #include "ui.h"
 #include <math.h>
+#include <string.h>
 #include "logic/webserver.hpp"
 #include "games/gameboy.hpp"
 #include "nvs.h"
@@ -21,6 +22,7 @@
 #define UI_NVS_POWER_KEY "powerPct"
 #define UI_NVS_BACKLIGHT_KEY "backlight"
 #define UI_NVS_VOLUME_KEY "volume"
+#define UI_NVS_SOUNDS_KEY "sounds"
 #define UI_NVS_TONE_KEY "beepHz"
 #define UI_NVS_MODES_KEY "modes"
 #define UI_NVS_BOOT_MODE_KEY "bootMode"
@@ -106,6 +108,11 @@ static uint8_t bootPage = 0;              // PAGE_EXTRACT
 static uint8_t modesShown = MODES_ALL;
 static uint32_t colorBeforeEdit;
 static uint8_t backlightBeforeEdit, volumeBeforeEdit, bootPageBeforeEdit, modesBeforeEdit;
+// Sound tab: which sounds play (BEEP_SOUND_* bits, beep.hpp).
+static uint8_t soundsOn = BEEP_SOUNDS_ALL;
+static uint8_t soundsBeforeEdit;
+#define SOUND_SWITCHES 4
+static lv_obj_t * ui_SoundSwitches[SOUND_SWITCHES];
 static uint16_t toneBeforeEdit;
 static bool fahrenheitBeforeEdit, decimalsBeforeEdit;
 // Info tab, last page: "Advanced" shows the switches of the automatic stops
@@ -152,6 +159,9 @@ static void help_button_event(lv_event_t * e);
 #define FIRMWARE_VERSION "dev"
 #endif
 
+// The profile graph's accent parts (profile graph section below).
+static void graph_apply_color(lv_color_t c);
+
 // Applies the accent colour to every button on the main screen.
 static void apply_button_color(lv_color_t c)
 {
@@ -166,7 +176,8 @@ static void apply_button_color(lv_color_t c)
     }
     lv_obj_set_style_bg_color(ui_UnitsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_set_style_bg_color(ui_DecimalsSwitch, c, LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_t * switches[] = { ui_AdvancedSwitch, ui_OvershootSwitch, ui_LowWaterSwitch };
+    lv_obj_t * switches[] = { ui_AdvancedSwitch, ui_OvershootSwitch, ui_LowWaterSwitch, ui_SoundSwitches[0],
+                              ui_SoundSwitches[1], ui_SoundSwitches[2], ui_SoundSwitches[3] };
     for(size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++) {
         if(switches[i]) lv_obj_set_style_bg_color(switches[i], c, LV_PART_INDICATOR | LV_STATE_CHECKED);
     }
@@ -176,6 +187,9 @@ static void apply_button_color(lv_color_t c)
     // Outlines in the new colour (ui_set_action_buttons applies them again).
     actionPreheat = actionMain = -1;
     if(ui_TargetRowName[0]) show_extract_targets();
+    // The profile graph's target curve and progress bar, at once (they were
+    // only recoloured at the next redraw).
+    graph_apply_color(c);
 }
 
 // Takes the wheel's current colour (hue/saturation from the wheel, shade
@@ -249,9 +263,11 @@ void ui_load_device_settings(void)
     if(nvs_read_u32(UI_NVS_BACKLIGHT_KEY, &saved)) backlightPercent = clamp_backlight(saved);
     if(nvs_read_u32(UI_NVS_VOLUME_KEY, &saved)) volumePercent = saved > 100 ? 100 : saved;
     if(nvs_read_u32(UI_NVS_TONE_KEY, &saved)) toneHz = clamp_tone(saved);
+    if(nvs_read_u32(UI_NVS_SOUNDS_KEY, &saved)) soundsOn = saved & BEEP_SOUNDS_ALL;
     displaySetBacklight(backlightPercent);
     beepSetVolume(volumePercent);
     beepSetFrequency(toneHz);
+    beepSetSounds(soundsOn);
 }
 
 // Loads the saved UI preferences from NVS; keeps the defaults if none are stored.
@@ -346,6 +362,7 @@ static volatile int16_t pendingVolume = -1;
 static volatile int32_t pendingTone = -1;
 static volatile int8_t pendingBootPage = -1;
 static volatile int8_t pendingModes = -1;
+static volatile int16_t pendingSounds = -1;
 
 void ui_set_backlight(int percent) { pendingBacklight = clamp_backlight(percent < 0 ? 0 : percent); }
 void ui_set_volume(int percent) { pendingVolume = percent < 0 ? 0 : (percent > 100 ? 100 : percent); }
@@ -357,6 +374,14 @@ int ui_get_volume(void) { return volumePercent; }
 int ui_get_beep_tone(void) { return toneHz; }
 int ui_get_boot_mode(void) { return bootPage; }
 int ui_get_modes_shown(void) { return modesShown; }
+// One sound (a BEEP_SOUND_* bit) on or off; several calls in a row add up.
+void ui_set_sound(int bit, bool on)
+{
+    uint8_t mask = pendingSounds >= 0 ? (uint8_t)pendingSounds : soundsOn;
+    mask = on ? (mask | bit) : (mask & ~bit);
+    pendingSounds = mask & BEEP_SOUNDS_ALL;
+}
+int ui_get_sounds(void) { return soundsOn; }
 
 // In the LVGL context (pending_settings_timer).
 static void apply_pending_device_settings(void)
@@ -378,6 +403,12 @@ static void apply_pending_device_settings(void)
         pendingTone = -1;
         beepSetFrequency(toneHz);
         nvs_write_u32(UI_NVS_TONE_KEY, toneHz);
+    }
+    if(pendingSounds >= 0) {
+        soundsOn = pendingSounds;
+        pendingSounds = -1;
+        beepSetSounds(soundsOn);
+        nvs_write_u32(UI_NVS_SOUNDS_KEY, soundsOn);
     }
     if(pendingModes >= 0 || pendingBootPage >= 0) {
         if(pendingModes >= 0) modesShown = pendingModes;
@@ -445,7 +476,7 @@ static void volume_slider_event(lv_event_t * e)
         beepSetVolume(volumePercent);
         show_volume_label();
     }
-    else if(code == LV_EVENT_RELEASED) beep();
+    else if(code == LV_EVENT_RELEASED) beepPreview();
 }
 
 static void tone_slider_event(lv_event_t * e)
@@ -456,7 +487,7 @@ static void tone_slider_event(lv_event_t * e)
         beepSetFrequency(toneHz);
         show_tone_label();
     }
-    else if(code == LV_EVENT_RELEASED) beep();
+    else if(code == LV_EVENT_RELEASED) beepPreview();
 }
 
 // Modes tab: shows bootPage / modesShown on its buttons, in the accent colour
@@ -534,6 +565,32 @@ static void decimals_switch_event(lv_event_t * e)
     show_units();
 }
 
+// Sound tab switches, from soundsOn.
+static void show_sounds(void)
+{
+    for(int i = 0; i < SOUND_SWITCHES; i++) {
+        if(!ui_SoundSwitches[i]) continue;
+        if(soundsOn & (1 << i)) lv_obj_add_state(ui_SoundSwitches[i], LV_STATE_CHECKED);
+        else lv_obj_clear_state(ui_SoundSwitches[i], LV_STATE_CHECKED);
+    }
+}
+
+// User data: the switch's BEEP_SOUND_* bit. Plays live (Save keeps it).
+static void sound_switch_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    uint8_t bit = (uint8_t)(intptr_t)lv_event_get_user_data(e);
+    if(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED)) soundsOn |= bit;
+    else soundsOn &= ~bit;
+    beepSetSounds(soundsOn);
+    // Let it be heard: the sound itself when it was just switched on.
+    if(!(soundsOn & bit)) return;
+    if(bit == BEEP_SOUND_LONG) beepLong();
+    else if(bit == BEEP_SOUND_PREHEAT) beepPreheatReady();
+    else if(bit == BEEP_SOUND_END) beepBrewEnd();
+    else beep();
+}
+
 // Advanced page: the stop switches show only while "Advanced" is on.
 static void show_advanced(void)
 {
@@ -583,6 +640,7 @@ static void settings_save_event(lv_event_t * e)
     nvs_write_u32(UI_NVS_BACKLIGHT_KEY, backlightPercent);
     nvs_write_u32(UI_NVS_VOLUME_KEY, volumePercent);
     nvs_write_u32(UI_NVS_TONE_KEY, toneHz);
+    nvs_write_u32(UI_NVS_SOUNDS_KEY, soundsOn);
     nvs_write_u32(UI_NVS_MODES_KEY, modesShown);
     nvs_write_u32(UI_NVS_BOOT_MODE_KEY, bootPage);
     nvs_write_u32(UI_NVS_FAHRENHEIT_KEY, useFahrenheit);
@@ -606,6 +664,8 @@ static void settings_cancel_event(lv_event_t * e)
     displaySetBacklight(backlightPercent);
     volumePercent = volumeBeforeEdit;
     beepSetVolume(volumePercent);
+    soundsOn = soundsBeforeEdit;
+    beepSetSounds(soundsOn);
     toneHz = toneBeforeEdit;
     beepSetFrequency(toneHz);
     bootPage = bootPageBeforeEdit;
@@ -712,12 +772,25 @@ static void create_settings_panel(void)
 
     // Sound: volume and beep tone.
     page = ui_SettingsPages[SETTINGS_TAB_SOUND] = settings_page();
-    ui_VolumeLabel = settings_label(page, "", 10);
-    ui_VolumeSlider = settings_slider(page, 10, 50, 290, 0, 100, volume_slider_event, LV_EVENT_ALL, NULL);
-    ui_ToneLabel = settings_label(page, "", 120);
-    ui_ToneSlider = settings_slider(page, 10, 160, 290, BEEP_FREQ_MIN_HZ / TONE_STEP_HZ,
+    ui_VolumeLabel = settings_label(page, "", 0);
+    ui_VolumeSlider = settings_slider(page, 10, 30, 290, 0, 100, volume_slider_event, LV_EVENT_ALL, NULL);
+    ui_ToneLabel = settings_label(page, "", 64);
+    ui_ToneSlider = settings_slider(page, 10, 94, 290, BEEP_FREQ_MIN_HZ / TONE_STEP_HZ,
                                     BEEP_FREQ_MAX_HZ / TONE_STEP_HZ, tone_slider_event, LV_EVENT_ALL, NULL);
-    lv_obj_t * hint = settings_label(page, "Release a slider to hear it.", 215);
+    // Which sounds play, two columns (BEEP_SOUND_* bit order).
+    static const char * const soundNames[SOUND_SWITCHES] = { "Tap", "Hold", "Preheat", "Brew end" };
+    for(int i = 0; i < SOUND_SWITCHES; i++) {
+        lv_coord_t x = (i % 2) * 164, y = 128 + (i / 2) * 44;
+        lv_obj_t * sw = lv_switch_create(page);
+        lv_obj_set_size(sw, 50, 28);
+        lv_obj_set_pos(sw, x, y);
+        lv_obj_add_event_cb(sw, sound_switch_event, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)(1 << i));
+        lv_obj_t * label = lv_label_create(page);
+        lv_label_set_text(label, soundNames[i]);
+        lv_obj_set_pos(label, x + 58, y + 4);
+        ui_SoundSwitches[i] = sw;
+    }
+    lv_obj_t * hint = settings_label(page, "Release a slider to hear it.", 222);
     lv_obj_set_style_text_color(hint, lv_palette_main(LV_PALETTE_GREY), LV_PART_MAIN);
 
     // Brew: the mode shown at boot, the modes the swipe goes through, and
@@ -839,7 +912,7 @@ static void settings_open_event(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     if(code == LV_EVENT_LONG_PRESSED) {
-        beepDouble();
+        beepLong();
         otaStartCheck();
         return;
     }
@@ -859,6 +932,8 @@ static void settings_open_event(lv_event_t * e)
     colorBeforeEdit = color;
     backlightBeforeEdit = backlightPercent;
     volumeBeforeEdit = volumePercent;
+    soundsBeforeEdit = soundsOn;
+    show_sounds();
     toneBeforeEdit = toneHz;
     bootPageBeforeEdit = bootPage;
     modesBeforeEdit = modesShown;
@@ -1361,6 +1436,13 @@ static lv_obj_t * graph_line(lv_color_t c, lv_coord_t width)
     lv_obj_set_style_line_rounded(line, true, LV_PART_MAIN);
     lv_obj_set_pos(line, 0, 0);
     return line;
+}
+
+static void graph_apply_color(lv_color_t c)
+{
+    if(!ui_GraphTarget) return;
+    lv_obj_set_style_line_color(ui_GraphTarget, c, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ui_ProfileBar, c, LV_PART_INDICATOR);
 }
 
 static void create_profile_graph(void)
@@ -1871,6 +1953,84 @@ void ui_ask_forget_wifi(void)
     ui_confirm(text, "Forget", true, ui_forget_wifi_confirmed);
 }
 
+// ---- Time-limit question ---------------------------------------------------------
+// At the extraction time limit (moka.cpp, getTimeLimitQuestion): "Still
+// brewing?" with the brew's status, the seconds left and +N s / Manual /
+// Stop; no answer stops the brew. The brew page shows the same box.
+// ui_show_time_limit() (main.cpp, every update) shows, refreshes and hides it.
+static lv_obj_t * ui_LimitBox;
+static lv_obj_t * ui_LimitText;
+static lv_obj_t * ui_LimitExtendLabel;
+static bool limitAnswered = false;   // tapped: hidden until the moka takes it
+
+static void limit_box_event(lv_event_t * e)
+{
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    beep();
+    answerTimeLimit((int)(intptr_t)lv_event_get_user_data(e));
+    limitAnswered = true;
+    lv_obj_add_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void limit_box_create(void)
+{
+    ui_LimitBox = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(ui_LimitBox, 440, 260);
+    lv_obj_center(ui_LimitBox);
+    lv_obj_clear_flag(ui_LimitBox, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(ui_LimitBox, lv_color_hex(0x202020), LV_PART_MAIN);
+    lv_obj_set_style_border_width(ui_LimitBox, 3, LV_PART_MAIN);
+    lv_obj_set_style_border_color(ui_LimitBox, lv_color_hex(0xeb9039), LV_PART_MAIN);
+    ui_LimitText = lv_label_create(ui_LimitBox);
+    lv_obj_set_width(ui_LimitText, 410);
+    lv_label_set_long_mode(ui_LimitText, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(ui_LimitText, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_set_style_text_color(ui_LimitText, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(ui_LimitText, LV_ALIGN_TOP_LEFT, 0, 0);
+    // Left to right: +N s, Manual, Stop.
+    static const int answers[3] = { TIME_LIMIT_EXTEND, TIME_LIMIT_MANUAL, TIME_LIMIT_STOP };
+    static const char * const names[3] = { "+30 s", "Manual", "Stop" };
+    static const lv_align_t aligns[3] = { LV_ALIGN_BOTTOM_LEFT, LV_ALIGN_BOTTOM_MID, LV_ALIGN_BOTTOM_RIGHT };
+    for(int i = 0; i < 3; i++) {
+        lv_obj_t * button = lv_btn_create(ui_LimitBox);
+        lv_obj_set_size(button, 128, 56);
+        lv_obj_align(button, aligns[i], 0, 0);
+        lv_obj_set_style_bg_color(button, answers[i] == TIME_LIMIT_STOP ? lv_color_hex(0xd32f2f) :
+                                  answers[i] == TIME_LIMIT_MANUAL ? lv_palette_main(LV_PALETTE_GREY) : lv_color_hex(color),
+                                  LV_PART_MAIN);
+        lv_obj_add_event_cb(button, limit_box_event, LV_EVENT_CLICKED, (void *)(intptr_t)answers[i]);
+        lv_obj_t * label = lv_label_create(button);
+        lv_label_set_text(label, names[i]);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_18, LV_PART_MAIN);
+        lv_obj_center(label);
+        if(i == 0) ui_LimitExtendLabel = label;
+    }
+    lv_obj_add_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_show_time_limit(int seconds, int extendSeconds, const char * status)
+{
+    if(seconds <= 0) {
+        if(ui_LimitBox && !lv_obj_has_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN);
+        limitAnswered = false;
+        return;
+    }
+    if(limitAnswered) return;
+    if(!ui_LimitBox) limit_box_create();
+    static char text[200];
+    char next[200];
+    snprintf(next, sizeof(next), "Still brewing?\n%s\nStops in %d s unless you answer.", status, seconds);
+    if(strcmp(next, text) != 0) {
+        strcpy(text, next);
+        lv_label_set_text(ui_LimitText, text);
+    }
+    lv_label_set_text_fmt(ui_LimitExtendLabel, "+%d s", extendSeconds);
+    if(lv_obj_has_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_move_foreground(ui_LimitBox);
+        lv_obj_clear_flag(ui_LimitBox, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 // ---- Progress box ----------------------------------------------------------------
 // A running process (boiling point / PID calibration) and then its result.
 // Tapping it calls ui_progress_box_tapped(): cancels a running process, or
@@ -2099,7 +2259,7 @@ static void target_row_event(lv_event_t * e)
         ui_select_extract_target((int)(intptr_t)lv_event_get_user_data(e));
     }
     else if(code == LV_EVENT_LONG_PRESSED) {
-        beepDouble();
+        beepLong();
         saveTargetTemp(NULL);
     }
 }

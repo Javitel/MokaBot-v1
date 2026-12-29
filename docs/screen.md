@@ -33,6 +33,9 @@
 A **blue dot** in the bottom-left corner shows that a phone is connected over
 Bluetooth. It flashes when a phone connects, so you can tell which MokaBot it joined.
 
+**Swipe down** on the main screen for the Game Boy (the boards with an SD card slot:
+JC3248W535, Waveshare 3.5B and 3.5). See [Game Boy](development.md#game-boy).
+
 ---
 
 ## Extract mode
@@ -158,7 +161,7 @@ undoes them.
 | Tab | Settings |
 |---|---|
 | **Screen** | Button colour (hue wheel and shade), backlight 5–100 %. |
-| **Sound** | Volume 0–100 % (0 = no beeps), beep tone 500–4000 Hz. Release a slider to hear it. |
+| **Sound** | Volume 0–100 % (0 = no beeps), beep tone 500–4000 Hz. Release a slider to hear it. Which sounds play: **Tap**, **Hold** (long press, two beeps), **Preheat** (three beeps, when the preheat reaches its target) and **Brew end** (three beeps, twice, when a brew or preheat ends by itself: an automatic stop, a time limit, the end of a profile or of manual power). A switch turned on plays its sound. |
 | **Brew** | Default brewing mode (the one shown at boot); which modes are shown; units °C / °F; numbers with or without decimals. |
 | **Info** | The help pages (◀ ▶), then the board name and firmware version. The last page, **Advanced**: turn it on to switch the automatic stops of an extraction (*Stop on overshoot*, *Stop on low water*) on or off. |
 

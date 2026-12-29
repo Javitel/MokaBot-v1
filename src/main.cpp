@@ -326,6 +326,8 @@ void calculateLabels(void *param){
       else{
         stateText = phase == BREW_PHASE_BLOOM ? "BLOOM" : "EXTRACTING";
         stateColor = phase == BREW_PHASE_BLOOM ? STATE_BLUE : STATE_RED;
+        // Switched to manual at the time limit: no automatic stops now.
+        if(getManualTakeover()) stateText = "MANUAL";
       }
       // Brew time since EXTRACT was pressed, as a profile's.
       int s = brewHistoryRunSeconds();
@@ -359,6 +361,12 @@ void calculateLabels(void *param){
       }
       stateColor = STATE_ORANGE;
     }
+    // The time-limit question is on the screen (also for the web pages).
+    int limitSeconds = getTimeLimitQuestion();
+    if(limitSeconds > 0){
+      stateText = "STILL BREWING? " + String(limitSeconds) + " s";
+      stateColor = STATE_ORANGE;
+    }
     if(ui_profile_page()){
       // A replay: elapsed of its total.
       if(status == 2 && profileElapsed >= 0 && getBrewPhase() != BREW_PHASE_HEATING){
@@ -377,8 +385,19 @@ void calculateLabels(void *param){
       extraText = isnan(calibrationTemp) ? String(calibration) : formatTemp(calibrationTemp, calibration);
     }
 
+    // The time-limit question's box: the brew's status with it.
+    String limitStatus;
+    if(limitSeconds > 0){
+      int s = brewHistoryRunSeconds();
+      if(s < 0) s = 0;
+      char line[48];
+      snprintf(line, sizeof(line), "Extracting %d:%02d, heater %d %%", s / 60, s % 60, (int)lroundf(getHeaterDuty() * 100));
+      limitStatus = String(line) + "\n" + formatTemp(currentTemp, "") + formatTemp(getPidTarget(), " (target ") + ")";
+    }
+
     // Apply only what changed.
     xSemaphoreTake(lvglMutex, portMAX_DELAY);
+    ui_show_time_limit(limitSeconds, (int)lround(getBrewLimitExtend()), limitStatus.c_str());
     updateLabel(lastIp, ip, setCurrentIP);
     updateLabel(lastTempText, tempText, setCurrentTempLabel);
     updateLabel(lastPressureText, pressureText, setCurrentPressure);

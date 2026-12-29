@@ -36,6 +36,15 @@ A top bar links the Brew, Settings and Debug pages; the apps use their own menu 
 - **Saving:** once the moka is OFF, tapping slot *A*, *B* or *C* saves the finished
   brew there, with an optional name. Each slot shows what it holds. See
   [Profiles](profiles.md).
+- **Download readings (CSV):** the brew on the chart (the one running, or the last one),
+  one row per second: time, temperature, pressure, target, heater %, gain ratio and the
+  target's pressure over ambient (°C and bar, whatever the screen's unit). Every board.
+- **Saved brews** (boards with an SD card slot): every brew saved on the card, newest
+  first, marked *flagged* (an automatic stop that was followed by another extraction)
+  or *recording* (the brew being written). **Download** saves that brew's full log, the
+  same file as `/mokabot/brew-NNNN.log` on the card. In the apps, a download opens the
+  phone's save / share dialog. Over Bluetooth a long log takes a few seconds; logs over
+  1 MB are refused there and can be copied from the Files page instead.
 
 ## Settings page
 
@@ -53,7 +62,7 @@ bottom of the window) sends every tab back.
 | **Heating** | PID controller | P, I, D; *Reset PID to defaults*; the PID calibration. See [Tuning](tuning.md#pid). |
 | | Thermistor | NTC type (50K, 100K B3950, 1K B3950), the divider resistor, the Steinhart–Hart coefficients. See [Tuning](tuning.md#thermistor). |
 | **Display** | Units | °C / °F, decimals. |
-| | Screen, Sound, Modes | Backlight; volume and beep tone; default brewing mode and the modes shown (the same as the [settings panel](screen.md#settings-panel)). |
+| | Screen, Sound, Modes | Backlight; volume, beep tone and which sounds play; default brewing mode and the modes shown (the same as the [settings panel](screen.md#settings-panel)). |
 | | Screen theme colour | The button colour (colour picker, hex or RGB), also the pages' and app's accent. |
 | **Network** | Network | Device name (its `.local` address), Wi-Fi network and password. |
 | | MQTT | Broker URL. Not used by the firmware yet. |

@@ -20,6 +20,28 @@
     try { var a = localStorage.getItem("mokabot.accent"); if (a) document.documentElement.style.setProperty("--accent", a); } catch (e) {}
   </script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    /* The time-limit question, as the box on the screen. */
+    .ask { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+           background: rgba(0, 0, 0, 0.55); padding: 16px; }
+    .ask[hidden] { display: none; }
+    .ask-box { background: var(--surface); border: 3px solid var(--orange); border-radius: var(--radius);
+               padding: 18px; width: 100%; max-width: 440px; box-shadow: var(--shadow); }
+    .ask-box h2 { margin: 0 0 8px; }
+    .ask-box p { margin: 4px 0; }
+    .ask-count { font-weight: 700; color: var(--orange); }
+    .ask-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+    .ask-buttons .btn { padding: 14px 6px; font-size: 1.05em; }
+    /* Saved brews on the SD card. */
+    .logs { max-height: 340px; overflow-y: auto; }
+    .log { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+    .log:first-child { border-top: 0; }
+    .log-name { font-weight: 600; flex: 1; min-width: 0; }
+    .log-tag { font-size: 12px; font-weight: 600; margin-left: 6px; }
+    .log-tag.flagged { color: var(--orange); }
+    .log-tag.writing { color: var(--green); }
+    .log .btn { padding: 6px 12px; font-size: 14px; }
+  </style>
 </head>
 <body>
   <header class="topbar">
@@ -74,6 +96,24 @@
           <label class="check"><input type="color" id="targetColor" value="#9a9a9a"> Target</label>
         </div>
       </details>
+      <div class="row">
+        <button type="button" class="btn" id="readingsDownload" disabled>Download readings (CSV)</button>
+        <span class="status" id="readingsStatus" role="status"></span>
+      </div>
+    </section>
+
+    <!-- Every brew saved on the SD card (boards with a card slot), from
+         /brewLogs; each downloads its full log (/brewLog?name=). -->
+    <section class="card" id="logsCard" hidden>
+      <div class="card-head">
+        <span class="card-title">Saved brews</span>
+        <span class="status" id="logsStatus" role="status"></span>
+      </div>
+      <div class="logs" id="logs"></div>
+      <div class="row">
+        <button type="button" class="btn" id="logsRefresh">Refresh</button>
+      </div>
+      <p class="hint">The full log of each brew on the SD card: temperature, target, heater and the stop checks, every second.</p>
     </section>
 
     <!-- Saves the finished brew on the device (only while the moka is OFF). -->
@@ -94,6 +134,23 @@
       <p class="hint" id="slotHint">Tap a slot to save the last brew there, once it has finished.</p>
     </section>
   </main>
+
+  <!-- The extraction time-limit question (/brewInfo limitAsk), answered with
+       POST /timeLimit; the screen shows the same box. -->
+  <div class="ask" id="ask" hidden role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <div class="ask-box">
+      <h2 id="askTitle">Still brewing?</h2>
+      <p id="askStatus"></p>
+      <p id="askTemps" class="muted"></p>
+      <p>Stops in <span class="ask-count" id="askCount">10</span> s unless you answer.</p>
+      <div class="ask-buttons">
+        <button type="button" class="btn btn-primary" data-answer="extend" id="askExtend">+30 s</button>
+        <button type="button" class="btn" data-answer="manual">Manual</button>
+        <button type="button" class="btn btn-danger" data-answer="stop">Stop</button>
+      </div>
+      <p class="hint">Manual: no time limit or automatic stops for the rest of this brew; you switch it off.</p>
+    </div>
+  </div>
 
   <script>
     var BREWING = 2;       // PID extraction: temperature + pressure
@@ -291,9 +348,14 @@
     var next = 0;       // index of the next sample to request
     var mokaStatus = null;
     var lastSeconds = 0;
+    var sessionActive = null;
+
+    var rawSamples = [];   // the session's samples as received, for the CSV
+    var sessionMode = 0;
 
     function addSamples(samples) {
       samples.forEach(function (s) {
+        rawSamples.push(s);
         // s = [seconds, tempC | null, pressureBar | null, targetC | null]
         if (s[1] !== null) chart.data.datasets[0].data.push({ x: s[0], y: toUnit(s[1]) });
         if (s[2] !== null) chart.data.datasets[1].data.push({ x: s[0], y: s[2] });
@@ -312,7 +374,10 @@
           // already shown): start the chart over with the samples received.
           if (h.session !== session || h.next < next) {
             [0, 1, 2].forEach(function (i) { chart.data.datasets[i].data = []; });
+            rawSamples = [];
             showPressure(h.mode === BREWING);
+            // A new brew: it shows up in the saved brews once it is on the card.
+            if (session !== -1) setTimeout(loadLogs, 3000);
             session = h.session;
             lastSeconds = 0;
             // Reload the profile too: the slot may have been saved again since.
@@ -321,6 +386,13 @@
           loadProfile(h.profile || null, h.mode === BREWING);
           addSamples(h.samples);
           next = h.next;
+          sessionMode = h.mode;
+          if (h.active !== sessionActive) {
+            // A brew ended: its log on the card has grown (or been flagged).
+            if (sessionActive && !h.active) setTimeout(loadLogs, 3000);
+            sessionActive = h.active;
+          }
+          document.getElementById("readingsDownload").disabled = rawSamples.length === 0;
           mokaStatus = h.status;
           updateSlotButtons();
           document.getElementById("chartInfo").textContent = next > 0
@@ -354,12 +426,40 @@
       setHtml("liveAmbient", barHtml(d.ambient, false));
     }
 
+    // ---- Time-limit question: shown while the device asks; an answer hides it
+    // until the device has taken it.
+    var askEl = document.getElementById("ask");
+    var askAnswered = false;
+    function showAsk(d) {
+      var seconds = d.limitAsk || 0;
+      if (seconds <= 0) { askEl.hidden = true; askAnswered = false; return; }
+      if (askAnswered) return;
+      var s = typeof d.elapsed === "number" && d.elapsed > 0 ? d.elapsed : 0;
+      document.getElementById("askStatus").textContent = "Extracting " + Math.floor(s / 60) + ":" +
+        String(s % 60).padStart(2, "0") + (typeof d.heater === "number" ? ", heater " + Math.round(d.heater) + " %" : "");
+      document.getElementById("askTemps").textContent = tempText(d.temp) + " (target " + tempText(d.target) + ")";
+      document.getElementById("askCount").textContent = seconds;
+      document.getElementById("askExtend").textContent = "+" + (d.limitExtend || 30) + " s";
+      askEl.hidden = false;
+    }
+    askEl.querySelectorAll("[data-answer]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        askAnswered = true;
+        askEl.hidden = true;
+        fetch("/timeLimit?answer=" + button.dataset.answer, { method: "POST" })
+          .then(function (r) { if (!r.ok) askAnswered = false; })
+          .catch(function () { askAnswered = false; });
+      });
+    });
+
     function loadLive() {
       fetch("/brewInfo")
         .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
         .then(function (d) {
           showLive(d);
-          setTimeout(loadLive, d.status ? LIVE_ACTIVE_MS : LIVE_IDLE_MS);
+          showAsk(d);
+          // Every second while the question counts down.
+          setTimeout(loadLive, d.limitAsk > 0 ? 1000 : d.status ? LIVE_ACTIVE_MS : LIVE_IDLE_MS);
         })
         .catch(function (err) {
           console.error(err);
@@ -425,10 +525,117 @@
       });
     });
 
+    // ---- Downloads. A blob link: browsers save it, the apps' bridge hands it
+    // to the system's save / share dialog.
+    function saveText(name, text, type) {
+      var link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: type }));
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(link.href); }, 10000);
+    }
+    function pad2(n) { return String(n).padStart(2, "0"); }
+    function stamp() {
+      var d = new Date();
+      return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "-" + pad2(d.getHours()) + pad2(d.getMinutes());
+    }
+    function csvValue(v, digits) { return typeof v === "number" ? v.toFixed(digits) : ""; }
+
+    // The brew on the chart (current or last), one row per second, in Celsius
+    // like the device records it.
+    document.getElementById("readingsDownload").addEventListener("click", function () {
+      if (!rawSamples.length) return;
+      var lines = ["seconds,temperature_C,pressure_bar,target_C,heater_percent,gain_ratio,target_over_ambient_bar"];
+      rawSamples.forEach(function (s) {
+        lines.push([csvValue(s[0], 0), csvValue(s[1], 2), csvValue(s[2], 4), csvValue(s[3], 2),
+                    csvValue(s[4], 1), csvValue(s[5], 3), csvValue(s[6], 4)].join(","));
+      });
+      var kind = sessionMode === BREWING ? "extraction" : sessionMode === 3 ? "manual" : "brew";
+      saveText("mokabot-" + kind + "-" + stamp() + ".csv", lines.join("\n") + "\n", "text/csv");
+      document.getElementById("readingsStatus").textContent = rawSamples.length + " readings";
+    });
+
+    // ---- Saved brews on the SD card ----
+    var hasCard = false;
+    function sizeText(bytes) { return bytes >= 1024 ? Math.round(bytes / 1024) + " KB" : bytes + " B"; }
+
+    function showLogs(data) {
+      var list = document.getElementById("logs");
+      list.textContent = "";
+      if (!data.logs.length) {
+        list.innerHTML = '<p class="hint">No brews saved yet.</p>';
+        return;
+      }
+      data.logs.forEach(function (log) {
+        var row = document.createElement("div");
+        row.className = "log";
+        var name = document.createElement("span");
+        name.className = "log-name";
+        var match = /^brew-(\d+)/.exec(log.name);
+        name.textContent = match ? "Brew " + parseInt(match[1], 10) : log.name;
+        var tags = [];
+        if (log.name.indexOf("-flagged") > 0) tags.push(["flagged", "flagged"]);
+        if (log.name === data.current) tags.push(["writing", "recording"]);
+        tags.forEach(function (t) {
+          var tag = document.createElement("span");
+          tag.className = "log-tag " + t[0];
+          tag.textContent = t[1];
+          name.appendChild(tag);
+        });
+        var size = document.createElement("span");
+        size.className = "muted num";
+        size.textContent = sizeText(log.size);
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn";
+        button.textContent = "Download";
+        button.addEventListener("click", function () { downloadLog(log.name, button); });
+        row.appendChild(name);
+        row.appendChild(size);
+        row.appendChild(button);
+        list.appendChild(row);
+      });
+    }
+
+    function loadLogs() {
+      if (!hasCard) return;
+      var status = document.getElementById("logsStatus");
+      fetch("/brewLogs")
+        .then(function (r) { return r.ok ? r.json() : r.text().then(function (t) { return Promise.reject(t); }); })
+        .then(function (data) {
+          status.textContent = data.logs.length + (data.logs.length === 1 ? " brew" : " brews");
+          showLogs(data);
+        })
+        .catch(function (err) {
+          status.textContent = typeof err === "string" && err ? err : "Could not read the card";
+          document.getElementById("logs").textContent = "";
+        });
+    }
+
+    function downloadLog(name, button) {
+      var status = document.getElementById("logsStatus");
+      button.disabled = true;
+      status.textContent = "Downloading " + name + "...";
+      fetch("/brewLog?name=" + encodeURIComponent(name))
+        .then(function (r) { return r.text().then(function (t) { return r.ok ? t : Promise.reject(t); }); })
+        .then(function (text) {
+          saveText("mokabot-" + name, text, "text/plain");
+          status.textContent = "Downloaded " + name;
+        })
+        .catch(function (err) {
+          status.textContent = "Download failed" + (typeof err === "string" && err ? ": " + err : "");
+        })
+        .then(function () { button.disabled = false; });
+    }
+    document.getElementById("logsRefresh").addEventListener("click", loadLogs);
+
     // Settings first (units for the chart), then the data. Without them the
     // page still works, in Celsius.
     function start() {
       loadSlots();
+      loadLogs();
       loadHistory();
       loadLive();
     }
@@ -441,6 +648,8 @@
         if (s.DeviceName) document.getElementById("deviceName").textContent = s.DeviceName;
         // SD card files (boards with a card slot).
         document.getElementById("filesLink").hidden = s.SdSlot !== 1;
+        hasCard = s.SdSlot === 1;
+        document.getElementById("logsCard").hidden = !hasCard;
         applyUnits();
       })
       .catch(console.error)

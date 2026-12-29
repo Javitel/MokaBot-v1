@@ -1,7 +1,8 @@
 #pragma once
 
-// Game Boy easter egg: swipe down on the main screen to open it. Boards built
-// with MOKA_GAMEBOY only (an SD card slot and PSRAM); a no-op elsewhere.
+// Game Boy: swipe down on the main screen to open it. Built in with
+// MOKA_GAMEBOY, set in platformio.ini for the boards with an SD card slot and
+// PSRAM (JC3248W535, Waveshare 3.5B / 3.5); a no-op elsewhere.
 // C-compatible so the LVGL UI code can call it.
 
 #ifdef __cplusplus

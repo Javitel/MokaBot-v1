@@ -4,6 +4,7 @@
 #include <FS.h>
 #include <time.h>
 #include <vector>
+#include <algorithm>
 #include "logic/brewLog.hpp"
 #include "devices/boardPins.hpp"
 
@@ -11,6 +12,8 @@
 // No card slot (WT32-SC01: its flash is nearly full).
 void sdBrowserRegister(WebServer *server) {}
 void sdSerialCommand(const char *args) { Serial.println("SDERR,no card slot"); }
+int sdBrewLogList(String &out) { out = "No card slot"; return 503; }
+int sdBrewLogRead(const String &name, String &out) { out = "No card slot"; return 503; }
 #else
 
 // The page (data/files.html, gzip-compressed by gzip-pages.py).
@@ -358,6 +361,89 @@ static void handlePurge() {
   String out = "{\"deleted\":" + String(deleted) + ",\"failed\":" + String(failed) +
                ",\"kept\":" + String(current.length() ? 1 : 0) + "}";
   web->send(failed ? 500 : 200, "application/json", out);
+}
+
+// ---- Saved brews for the brew page (apiHandle) -------------------------------
+
+static bool isBrewLogName(const String &name) {
+  if (name.length() > 40 || !name.startsWith("brew-") || !name.endsWith(".log")) return false;
+  for (size_t k = 0; k < name.length(); k++) {
+    char c = name[k];
+    if (!isalnum((unsigned char)c) && c != '-' && c != '.') return false;
+  }
+  return name.indexOf("..") < 0;
+}
+
+int sdBrewLogList(String &out) {
+  fs::FS *card = brewLogCardBegin();
+  if (!card) { out = "No SD card (insert a FAT32 card)"; return 503; }
+  std::vector<std::pair<String, size_t>> logs;
+  File dir = card->open(BREWS_DIR);
+  if (dir && dir.isDirectory()) {
+    for (File file = dir.openNextFile(); file && logs.size() < LIST_MAX; file = dir.openNextFile()) {
+      String name = baseName(file.name());
+      if (!file.isDirectory() && isBrewLogName(name)) logs.push_back({name, file.size()});
+      file.close();
+    }
+  }
+  if (dir) dir.close();
+  String current = baseName(brewLogCurrentFile());
+  brewLogCardEnd();
+  // Newest first: the numbers have four digits, so the names sort as numbers.
+  std::sort(logs.begin(), logs.end(), [](const std::pair<String, size_t> &a, const std::pair<String, size_t> &b) {
+    return a.first > b.first;
+  });
+  out = "";
+  out.reserve(48 + logs.size() * 44);
+  out += "{\"current\":";
+  jsonString(out, current);
+  out += ",\"logs\":[";
+  for (size_t k = 0; k < logs.size(); k++) {
+    if (k) out += ',';
+    out += "{\"name\":";
+    jsonString(out, logs[k].first);
+    out += ",\"size\":";
+    out += String((unsigned long)logs[k].second);
+    out += '}';
+  }
+  out += "]}";
+  return 200;
+}
+
+int sdBrewLogRead(const String &name, String &out) {
+  if (!isBrewLogName(name)) { out = "Not a brew log"; return 400; }
+  fs::FS *card = brewLogCardBegin();
+  if (!card) { out = "No SD card (insert a FAT32 card)"; return 503; }
+  File file = card->open(joinPath(BREWS_DIR, name));
+  if (!file || file.isDirectory()) {
+    if (file) file.close();
+    brewLogCardEnd();
+    out = "No such brew";
+    return 404;
+  }
+  size_t size = file.size();
+  if (size > BREW_LOG_READ_MAX) {
+    file.close();
+    brewLogCardEnd();
+    out = "Too large for the app: copy it from the Files page or the card";
+    return 413;
+  }
+  out = "";
+  if (!out.reserve(size)) {
+    file.close();
+    brewLogCardEnd();
+    out = "Out of memory";
+    return 500;
+  }
+  char buffer[1024];
+  while (true) {
+    int length = file.read((uint8_t *)buffer, sizeof(buffer));
+    if (length <= 0) break;
+    out.concat(buffer, length);
+  }
+  file.close();
+  brewLogCardEnd();
+  return 200;
 }
 
 // Upload: the card is taken at the first file and given back when the

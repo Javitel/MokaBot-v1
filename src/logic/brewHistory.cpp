@@ -1,4 +1,5 @@
 #include "brewHistory.hpp"
+#include "devices/beep.hpp"
 #include "logic/moka.hpp"
 #include "logic/pressureSensor.hpp"
 #include "taskCores.hpp"
@@ -252,6 +253,7 @@ static void updatePlayback(int status){
   if(elapsed > playSeconds){
     stopPlayback();
     setMokaStatus(0);
+    beepBrewEnd();
     return;
   }
   if(playMode == STATUS_BREWING) setProfileTarget(profileTarget(playTargets[elapsed], playOverPressure) + playOffset);

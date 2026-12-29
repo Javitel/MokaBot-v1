@@ -6,13 +6,16 @@
 #include "logic/brewHistory.hpp"
 #include "logic/webserver.hpp"
 #include "logic/brewLog.hpp"
+#include "devices/beep.hpp"
+#include "logic/sdBrowser.hpp"
 
 const char *const API_GET_PATHS[] = {
   "/temperature", "/brewInfo", "/brewHistory", "/brewSlots", "/brewSlot",
-  "/settingsInfo", "/set", "/pidTune", nullptr
+  "/settingsInfo", "/set", "/pidTune", "/brewLogs", "/brewLog", nullptr
 };
 const char *const API_POST_PATHS[] = {
-  "/brewSave", "/brewRename", "/brewAdjust", "/brewDelete", "/brewImport", "/pidTune", "/pidDefaults", nullptr
+  "/brewSave", "/brewRename", "/brewAdjust", "/brewDelete", "/brewImport", "/pidTune", "/pidDefaults",
+  "/timeLimit", nullptr
 };
 
 // ---- Query string arguments ----
@@ -160,6 +163,12 @@ static String retrieveExtractionData() {
   // What the extraction target adds to the ambient pressure (as the screen).
   appendJson(json, "extractOver", getPressureByTemp(getTargetBoilingTemp(), getCalibratedPressure()) -
                                   getCurrentPressure() / 100000, 3);
+  // The time-limit question (seconds left, 0: none; the brew page shows the
+  // screen's box), the "+N s" it offers, manual takeover, heater duty %.
+  appendJson(json, "limitAsk", getTimeLimitQuestion(), 0);
+  appendJson(json, "limitExtend", getBrewLimitExtend(), 0);
+  appendJson(json, "manual", getManualTakeover() ? 1 : 0, 0);
+  appendJson(json, "heater", getHeaterDuty() * 100, 0);
   json += ",\"state\":";
   appendJsonString(json, state);
   char hex[24];
@@ -192,6 +201,8 @@ static String retrieveSettings() {
   appendJson(json, "OvershootSeconds", getOvershootSeconds(), 0);
   appendJson(json, "PreheatLimit", getPreheatLimit(), 1);
   appendJson(json, "BrewLimit", getBrewLimit(), 1);
+  appendJson(json, "BrewLimitAsk", getBrewLimitAsk() ? 1 : 0, 0);
+  appendJson(json, "BrewLimitExtend", getBrewLimitExtend(), 0);
   appendJson(json, "LowWaterRatio", getLowWaterRatio(), 1);
   appendJson(json, "OvershootStop", getOvershootStop() ? 1 : 0, 0);
   appendJson(json, "LowWaterStop", getLowWaterStop() ? 1 : 0, 0);
@@ -209,6 +220,12 @@ static String retrieveSettings() {
   appendJson(json, "Backlight", ui_get_backlight(), 0);
   appendJson(json, "Volume", ui_get_volume(), 0);
   appendJson(json, "BeepTone", ui_get_beep_tone(), 0);
+  // Which sounds play (0/1 each, the screen's Sound tab).
+  int sounds = ui_get_sounds();
+  appendJson(json, "SoundTap", (sounds & BEEP_SOUND_CLICK) ? 1 : 0, 0);
+  appendJson(json, "SoundLongPress", (sounds & BEEP_SOUND_LONG) ? 1 : 0, 0);
+  appendJson(json, "SoundPreheat", (sounds & BEEP_SOUND_PREHEAT) ? 1 : 0, 0);
+  appendJson(json, "SoundBrewEnd", (sounds & BEEP_SOUND_END) ? 1 : 0, 0);
   appendJson(json, "BootMode", ui_get_boot_mode(), 0);
   int modes = ui_get_modes_shown();
   appendJson(json, "ModeExtract", (modes & 1) ? 1 : 0, 0);
@@ -293,6 +310,8 @@ static void applySettings(const ApiArgs &args) {
   // Minutes; 0 = no limit, otherwise clamped to 1..60.
   if (readArg(args, "PreheatLimit", 0.0, value)) setPreheatLimit(value);
   if (readArg(args, "BrewLimit", 0.0, value)) setBrewLimit(value);
+  if (readArg(args, "BrewLimitAsk", 0.0, value)) setBrewLimitAsk(value != 0);
+  if (readArg(args, "BrewLimitExtend", 0.0, value)) setBrewLimitExtend(value);
   // 0 = off; otherwise clamped to 1.2..5 by setLowWaterRatio().
   if (readArg(args, "LowWaterRatio", 0.0, value)) setLowWaterRatio(value);
   // End conditions on (1) or off (0).
@@ -317,6 +336,10 @@ static void applySettings(const ApiArgs &args) {
   if (readArg(args, "Backlight", 0.0, value)) ui_set_backlight((int)value);
   if (readArg(args, "Volume", 0.0, value)) ui_set_volume((int)value);
   if (readArg(args, "BeepTone", 0.0, value)) ui_set_beep_tone((int)value);
+  if (readArg(args, "SoundTap", 0.0, value)) ui_set_sound(BEEP_SOUND_CLICK, value != 0);
+  if (readArg(args, "SoundLongPress", 0.0, value)) ui_set_sound(BEEP_SOUND_LONG, value != 0);
+  if (readArg(args, "SoundPreheat", 0.0, value)) ui_set_sound(BEEP_SOUND_PREHEAT, value != 0);
+  if (readArg(args, "SoundBrewEnd", 0.0, value)) ui_set_sound(BEEP_SOUND_END, value != 0);
   // Modes shown: each one present changes its bit; at least one stays shown
   // and the boot mode moves to a shown one (applied together by the UI).
   {
@@ -424,6 +447,17 @@ bool apiHandle(const String &method, const String &path, const ApiArgs &args,
   }
   // GET /brewHistory?session=S&from=N: the recorded brew samples (all of them
   // for a new session, otherwise only those from index N).
+  // Brew logs saved on the SD card (boards with a slot).
+  else if (path == "/brewLogs") {
+    String body;
+    int status = sdBrewLogList(body);
+    respond(out, status, status == 200 ? "application/json" : "text/plain", body);
+  }
+  else if (path == "/brewLog") {
+    // Read straight into the response: a log can be several hundred KB.
+    out.status = sdBrewLogRead(args.has("name") ? args.get("name") : String(), out.body);
+    out.contentType = "text/plain";
+  }
   else if (path == "/brewHistory") {
     long session = args.has("session") ? args.get("session").toInt() : -1;
     long from = args.has("from") ? args.get("from").toInt() : 0;
@@ -497,6 +531,15 @@ bool apiHandle(const String &method, const String &path, const ApiArgs &args,
     }
   }
   // POST /brewDelete?slot=A|B|C: deletes the brew saved in that slot.
+  // POST /timeLimit?answer=extend|manual|stop: the time-limit question.
+  else if (path == "/timeLimit") {
+    String answer = args.get("answer");
+    int code = answer == "extend" ? TIME_LIMIT_EXTEND : answer == "manual" ? TIME_LIMIT_MANUAL :
+               answer == "stop" ? TIME_LIMIT_STOP : 0;
+    if (code == 0) respond(out, 400, "text/plain", "answer: extend, manual or stop");
+    else if (answerTimeLimit(code)) respond(out, 200, "text/plain", "OK");
+    else respond(out, 409, "text/plain", "Nothing is being asked");
+  }
   else if (path == "/brewDelete") {
     String slot = args.get("slot");
     BrewSlotResult result = slot.length() == 1 ? brewHistoryDeleteSlot(slot[0]) : BREW_SLOT_INVALID;

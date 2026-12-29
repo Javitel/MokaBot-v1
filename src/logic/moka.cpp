@@ -2,6 +2,7 @@
 #include <Wire.h> 
 //#include <Adafruit_ADS1X15.h>
 #include "ADS1X15.h"
+#include "devices/beep.hpp"
 #include "esp_task_wdt.h"
 #include <AutoPID.h>
 #include "moka.hpp"
@@ -376,6 +377,22 @@ static volatile int brewStopReason = BREW_STOP_NONE;   // why the last extractio
 double preheatLimitMinutes = 5;
 double brewLimitMinutes = 5;
 static volatile uint32_t statusSinceMs = 0;   // when the current status started
+// At the extraction limit the screen (and the brew page) asks first
+// (brewLimitAsk): "+30 s" gives brewLimitExtendSeconds more (then it asks
+// again), "Manual" hands the brew over (no time limit or automatic stops
+// until it is switched off), "Stop" or no answer in TIME_LIMIT_ANSWER_MS ends
+// it.
+bool brewLimitAsk = true;
+double brewLimitExtendSeconds = 30;
+#define TIME_LIMIT_ANSWER_MS 10000
+#define TIME_LIMIT_EXTEND_MIN 10.0
+#define TIME_LIMIT_EXTEND_MAX 600.0
+static volatile uint32_t limitAskSinceMs = 0;   // asking since (0: not asking)
+static volatile int limitAnswer = 0;            // TIME_LIMIT_* answer, 0 none yet
+static uint32_t limitExtraMs = 0;               // added by "+30 s"
+// "Manual": the rest of this extraction has no time limit and no automatic
+// stops (they only log). Cleared by any status change.
+static volatile bool manualTakeover = false;
 
 static double clampTimeLimit(double minutes){
   if(isnan(minutes) || minutes <= 0) return 0;
@@ -577,28 +594,79 @@ static void endBrew(int reason, const char *why){
   brewLogf("Brew ended: %s\n", why);
   setMokaStatus(0);
   brewStopReason = reason;
+  beepBrewEnd();
 }
 
 // An end condition: ends the brew, or, switched off in the settings, only
 // logs it. True when the brew ended.
 static bool stopBrew(int reason, bool enabled, const char *why){
-  if(enabled){
+  if(enabled && !manualTakeover){
     endBrew(reason, why);
     return true;
   }
-  brewLogf("Brew would end (stop off): %s\n", why);
+  brewLogf("Brew would end (%s): %s\n", manualTakeover ? "manual" : "stop off", why);
   return false;
 }
 
 // Checked every cycle, whatever the temperature reading: a preheat (not the
 // boiling calibration's) or an extraction (not a profile replay, which ends at
 // its saved length) that has run for its limit ends.
+// A preheat at its target (where the screen's EXTRACT button turns filled):
+// the preheat-ready sound, once per preheat. Not for the boiling calibration.
+static void checkPreheatReady(){
+  static bool signalled = false;
+  if(mokaStatus != 1 || calibrationHeating){
+    signalled = false;
+    return;
+  }
+  if(!signalled && current > -50 && current >= getTargetHeatingTemp() - 0.5){
+    signalled = true;
+    beepPreheatReady();
+  }
+}
+
 static void checkTimeLimits(){
   double limit = 0;
   int reason = BREW_STOP_NONE;
   if(mokaStatus == 1 && !calibrationHeating){ limit = preheatLimitMinutes; reason = BREW_STOP_PREHEAT_TIME; }
   else if(mokaStatus == 2 && !profileBrew){ limit = brewLimitMinutes; reason = BREW_STOP_BREW_TIME; }
-  if(limit <= 0 || millis() - statusSinceMs < (uint32_t)(limit * 60000.0)) return;
+  if(limit <= 0) return;
+  uint32_t elapsed = millis() - statusSinceMs;
+  uint32_t limitMs = (uint32_t)(limit * 60000.0) + (reason == BREW_STOP_BREW_TIME ? limitExtraMs : 0);
+  if(reason == BREW_STOP_BREW_TIME && manualTakeover) return;
+  if(limitAskSinceMs == 0 && elapsed < limitMs) return;
+  // Extraction: ask on the screen first.
+  if(reason == BREW_STOP_BREW_TIME && brewLimitAsk){
+    if(limitAskSinceMs == 0){
+      limitAnswer = 0;
+      limitAskSinceMs = millis() | 1;
+      brewLogf("Time limit: asking whether the brew goes on (%.0f min)\n", elapsed / 60000.0);
+      beepQuestion();
+      return;
+    }
+    if(limitAnswer == TIME_LIMIT_EXTEND){
+      limitAskSinceMs = 0;
+      limitAnswer = 0;
+      limitExtraMs = elapsed + (uint32_t)(brewLimitExtendSeconds * 1000.0) - (uint32_t)(limit * 60000.0);
+      brewLogf("Time limit: %.0f s more, then it asks again\n", brewLimitExtendSeconds);
+      return;
+    }
+    if(limitAnswer == TIME_LIMIT_MANUAL){
+      limitAskSinceMs = 0;
+      limitAnswer = 0;
+      manualTakeover = true;
+      brewLogf("MANUAL,%lu,switched to manual at the time limit: no time limit or automatic stops for the rest "
+               "of this brew\n", (unsigned long)millis());
+      return;
+    }
+    if(limitAnswer == TIME_LIMIT_STOP){
+      endBrew(reason, "extraction time limit (stopped on the screen)");
+      return;
+    }
+    if(millis() - limitAskSinceMs < TIME_LIMIT_ANSWER_MS) return;
+    endBrew(reason, "extraction time limit (no answer in 10 s)");
+    return;
+  }
   char why[48];
   snprintf(why, sizeof(why), "%s time limit (%.0f min)", reason == BREW_STOP_PREHEAT_TIME ? "preheat" : "extraction", limit);
   endBrew(reason, why);
@@ -907,13 +975,13 @@ static void checkBrewEnd(bool windowDone, double rate, double duty){
       snprintf(why, sizeof(why), "overshoot (%.1f C > %.1f + %.1f C, %d of the last %d s, %+.3f C/s, %+.4f C/s2)",
                current, target, overshootMargin, secondsAbove, window, rate, accel);
       settlingReported = false;
-      if(overshootStopOn){
+      if(overshootStopOn && !manualTakeover){
         overshootWindowReset();
         endBrew(BREW_STOP_OVERSHOOT, why);
       }
       else if(!overshootReported){
         overshootReported = true;
-        brewLogf("Brew would end (stop off): %s\n", why);
+        brewLogf("Brew would end (%s): %s\n", manualTakeover ? "manual" : "stop off", why);
       }
     }
     else{
@@ -1055,6 +1123,10 @@ void recoverBrewSettings(){
   overshootSeconds = clampOvershootSeconds(MokaPreferences.getFloat("overshootSec", overshootSeconds));
   preheatLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("preheatLimit", preheatLimitMinutes));
   brewLimitMinutes = clampTimeLimit(MokaPreferences.getFloat("brewLimit", brewLimitMinutes));
+  brewLimitAsk = MokaPreferences.getBool("brewLimitAsk", brewLimitAsk);
+  brewLimitExtendSeconds = MokaPreferences.getFloat("brewLimitExtS", brewLimitExtendSeconds);
+  if(isnan(brewLimitExtendSeconds) || brewLimitExtendSeconds < TIME_LIMIT_EXTEND_MIN ||
+     brewLimitExtendSeconds > TIME_LIMIT_EXTEND_MAX) brewLimitExtendSeconds = 30;
   lowWaterRatio = clampLowWaterRatio(MokaPreferences.getFloat("lowWaterRatio", lowWaterRatio));
   lowWaterHoldSeconds = clampLowWaterHold(MokaPreferences.getFloat("lowWaterHold", lowWaterHoldSeconds));
   lowWaterBelow = clampLowWaterBelow(MokaPreferences.getFloat("lowWaterBelow", lowWaterBelow));
@@ -1427,6 +1499,7 @@ BaseType_t xWasDelayed;
   while(true){
     esp_task_wdt_reset();
     checkTimeLimits();
+    checkPreheatReady();
 //vTaskDelay((150) / portTICK_PERIOD_MS);
     //updateCurrentPressure();
      if(current > MAX_SAFE_TEMP){
@@ -1454,6 +1527,7 @@ BaseType_t xWasDelayed;
       if(current >= currentBoilingPoint() + manualCutoffAboveBoiling){
         heaterWrite(getrelayStatus(LOW));
         setMokaStatus(0);
+        beepBrewEnd();
       }
       else{
         manualPowerUpdate();
@@ -1625,6 +1699,49 @@ void setBrewLimit(double minutes){
 
 double getBrewLimit(){
   return brewLimitMinutes;
+}
+
+void setBrewLimitAsk(bool on){
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    brewLimitAsk = on;
+    MokaPreferences.putBool("brewLimitAsk", on);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+bool getBrewLimitAsk(){
+  return brewLimitAsk;
+}
+
+void setBrewLimitExtend(double seconds){
+    if(isnan(seconds)) return;
+    if(seconds < TIME_LIMIT_EXTEND_MIN) seconds = TIME_LIMIT_EXTEND_MIN;
+    if(seconds > TIME_LIMIT_EXTEND_MAX) seconds = TIME_LIMIT_EXTEND_MAX;
+    prefsLock(); MokaPreferences.begin("my-app", false);
+    brewLimitExtendSeconds = seconds;
+    MokaPreferences.putFloat("brewLimitExtS", seconds);
+    MokaPreferences.end(); prefsUnlock();
+}
+
+double getBrewLimitExtend(){
+  return brewLimitExtendSeconds;
+}
+
+bool getManualTakeover(){
+  return manualTakeover && mokaStatus == 2;
+}
+
+int getTimeLimitQuestion(){
+  uint32_t since = limitAskSinceMs;
+  if(since == 0 || mokaStatus != 2) return 0;
+  uint32_t waited = millis() - since;
+  if(waited >= TIME_LIMIT_ANSWER_MS) return 1;
+  return (TIME_LIMIT_ANSWER_MS - waited + 999) / 1000;
+}
+
+bool answerTimeLimit(int answer){
+  if(limitAskSinceMs == 0 || answer < TIME_LIMIT_EXTEND || answer > TIME_LIMIT_MANUAL) return false;
+  limitAnswer = answer;
+  return true;
 }
 
 int getBrewStopReason(){
@@ -2000,6 +2117,10 @@ void setMokaStatus(int status){
   if(mokaStatus == 0 && status != 0) pidClearPending = true;
   mokaStatus = status;
   statusSinceMs = millis();   // time limits count from here (PREHEAT / EXTRACT)
+  limitAskSinceMs = 0;        // any status change answers the time-limit question
+  limitAnswer = 0;
+  limitExtraMs = 0;
+  manualTakeover = false;
   // Any status change ends a profile brew or a calibration (profileBrewOn
   // and calibrationHeatingOn set them again).
   profileBrew = false;

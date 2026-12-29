@@ -17,6 +17,14 @@
 #define BEEP_FREQ_MIN_HZ   500
 #define BEEP_FREQ_MAX_HZ   4000
 #define BEEP_VOLUME_DEFAULT 70   // %; 0 = silent
+#define BEEP_END_GAP_MS    400   // between the two groups of beepBrewEnd()
+// Which sounds play (screen: settings, Sound tab; saved by the UI). All on
+// by default.
+#define BEEP_SOUND_CLICK    (1 << 0)   // taps, and the "not now" double beep
+#define BEEP_SOUND_LONG     (1 << 1)   // long presses
+#define BEEP_SOUND_PREHEAT  (1 << 2)   // a preheat reached its target
+#define BEEP_SOUND_END      (1 << 3)   // a brew or preheat ended by itself
+#define BEEP_SOUNDS_ALL     0x0F
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,9 +32,24 @@ extern "C" {
 
 // Starts the audio output and the beep task; call once after displayInit().
 void beepInit(void);
-// Non-blocking: queue a single / double beep.
+// Non-blocking: queue a single / double beep (a tap; off with
+// BEEP_SOUND_CLICK).
 void beep(void);
 void beepDouble(void);
+// A long press: a double beep (BEEP_SOUND_LONG).
+void beepLong(void);
+// A preheat at its target: three beeps (BEEP_SOUND_PREHEAT).
+void beepPreheatReady(void);
+// A brew or preheat ended by itself (a stop, a time limit, the end of a
+// profile or of manual power): three beeps, twice (BEEP_SOUND_END).
+void beepBrewEnd(void);
+// The extraction time-limit question: three beeps (BEEP_SOUND_END).
+void beepQuestion(void);
+// One beep whatever the sounds switched on (the volume and tone sliders).
+void beepPreview(void);
+// Which sounds play: BEEP_SOUND_* bits.
+void beepSetSounds(uint8_t mask);
+uint8_t beepGetSounds(void);
 // Volume 0-100 % (0: no beeps) and tone BEEP_FREQ_MIN_HZ-BEEP_FREQ_MAX_HZ
 // (clamped). Taken by the next beep.
 void beepSetVolume(uint8_t percent);

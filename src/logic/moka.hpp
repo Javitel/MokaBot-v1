@@ -65,6 +65,23 @@ void setPreheatLimit(double minutes);
 double getPreheatLimit();
 void setBrewLimit(double minutes);
 double getBrewLimit();
+// At the extraction time limit, ask on the screen and the brew page first
+// (on by default): +N s (the extension, 10-600 s, 30 by default, then it asks
+// again), manual (no time limit or automatic stops for the rest of this
+// brew) or stop; no answer in 10 s stops.
+void setBrewLimitAsk(bool on);
+bool getBrewLimitAsk();
+void setBrewLimitExtend(double seconds);
+double getBrewLimitExtend();
+// The time-limit question: seconds left to answer (1-10), 0 when not asked.
+int getTimeLimitQuestion();
+#define TIME_LIMIT_EXTEND 1
+#define TIME_LIMIT_STOP   2
+#define TIME_LIMIT_MANUAL 3
+// The answer (TIME_LIMIT_*); false when nothing is being asked.
+bool answerTimeLimit(int answer);
+// The extraction was switched to manual at the time limit.
+bool getManualTakeover();
 
 // PID calibration (status 4): from water at most 10 C above the room, full
 // power; the heating rate and dead time give P, I and D, refined over three

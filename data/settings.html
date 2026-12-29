@@ -188,6 +188,16 @@
         <input type="number" id="BrewLimit" name="BrewLimit" placeholder="5" step="1" min="0" max="60">
         <p class="hint">The moka switches off by itself when a preheat or an extraction has run this long, counted from PREHEAT / EXTRACT (the screen shows "PREHEAT: time limit" or "ENDED: time limit"). From 1 to 60 minutes; 0 = no limit. Profile replays end at their saved length instead; the boiling point calibration has its own limit.</p>
       </div>
+      <div class="field">
+        <input type="hidden" id="BrewLimitAsk" name="BrewLimitAsk" disabled>
+        <label class="check"><input type="checkbox" id="BrewLimitAskBox" data-target="BrewLimitAsk"> Ask before stopping the extraction at its time limit</label>
+        <p class="hint">The screen and the brew page ask "Still brewing?" with three beeps: <b>+30 s</b> (more time, then it asks again), <b>Manual</b> (no time limit or automatic stops for the rest of this brew: you switch it off) or <b>Stop</b>. Without an answer in 10 s the brew stops. Off, the extraction stops at the limit right away.</p>
+      </div>
+      <div class="field">
+        <label for="BrewLimitExtend">More time per answer <span class="muted">s</span></label>
+        <input type="number" id="BrewLimitExtend" name="BrewLimitExtend" placeholder="30" step="10" min="10" max="600">
+        <p class="hint">What the first button adds, from 10 to 600 seconds (30 by default).</p>
+      </div>
     </fieldset>
 
     <fieldset data-tab="brew">
@@ -229,6 +239,17 @@
         <label for="BeepTone">Beep tone <span class="muted">Hz</span></label>
         <input type="number" id="BeepTone" name="BeepTone" step="100" min="500" max="4000">
         <p class="hint">Button beeps. Volume 0 switches them off; the tone goes from 500 to 4000 Hz in steps of 100.</p>
+      </div>
+      <div class="field">
+        <input type="hidden" id="SoundTap" name="SoundTap" disabled>
+        <label class="check"><input type="checkbox" id="SoundTapBox" data-target="SoundTap"> Beep on a tap</label>
+        <input type="hidden" id="SoundLongPress" name="SoundLongPress" disabled>
+        <label class="check"><input type="checkbox" id="SoundLongPressBox" data-target="SoundLongPress"> Beep on a long press</label>
+        <input type="hidden" id="SoundPreheat" name="SoundPreheat" disabled>
+        <label class="check"><input type="checkbox" id="SoundPreheatBox" data-target="SoundPreheat"> Beep when the preheat is ready (three beeps)</label>
+        <input type="hidden" id="SoundBrewEnd" name="SoundBrewEnd" disabled>
+        <label class="check"><input type="checkbox" id="SoundBrewEndBox" data-target="SoundBrewEnd"> Beep when a brew or preheat ends by itself (three beeps, twice)</label>
+        <p class="hint">"Ends by itself": an automatic stop, a time limit, the end of a profile or of manual power; not when you switch it off.</p>
       </div>
     </fieldset>
 

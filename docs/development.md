@@ -7,7 +7,7 @@
 - [What a build produces](#what-a-build-produces)
 - [Releases](#releases)
 - [Repository layout](#repository-layout)
-- [The games build](#the-games-build)
+- [Game Boy](#game-boy)
 
 ---
 
@@ -32,9 +32,6 @@ no filesystem image to upload.
 | `JC3248W535-MOKA` | Guition JC3248W535 (ESP32-S3) | ✅ |
 | `WAVESHARE-S3-TOUCH-LCD-3_5B-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5B | ✅ |
 | `WAVESHARE-S3-TOUCH-LCD-3_5-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5 | ✅ |
-| `JC3248W535-GAMES-MOKA` | JC3248W535 with the [easter eggs](#the-games-build) | ❌ |
-| `WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA` | Waveshare 3.5B with the [easter eggs](#the-games-build) | ❌ |
-| `WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA` | Waveshare 3.5 with the [easter eggs](#the-games-build) | ❌ |
 
 Each environment sets a `BOARD_*` flag that selects the board's driver in
 `src/devices/` and its pins in `src/devices/boardPins.hpp`.
@@ -98,29 +95,14 @@ previous release (`.github/app-changes.sh`).
 | `tools/` | Generators, e.g. `make-boot-logo.py` for the boot logo. |
 | `flash.html` | The web installer. |
 
-## The games build
+## Game Boy
 
-The games builds are the boards with an SD card slot plus an easter egg on the main
-screen. Swipe down for a Game Boy emulator
-([Peanut-GB](https://github.com/deltabeard/Peanut-GB), MIT) that plays original Game Boy
-`.gb` files from the root of the SD card. Two boards can link over ESP-NOW with a
-4-digit PIN.
-
-| Environment | Board |
-|---|---|
-| `JC3248W535-GAMES-MOKA` | Guition JC3248W535 |
-| `WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5B |
-| `WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA` | Waveshare ESP32-S3-Touch-LCD-3.5 |
-
-Controls are on the touchscreen; swipe up on the picture to leave. The games builds
-aren't part of the releases or the web installer, and an OTA update replaces them with
-the board's released firmware. Flash one over USB:
-
-```sh
-pio run -e JC3248W535-GAMES-MOKA -t upload
-pio run -e WAVESHARE-S3-TOUCH-LCD-3_5B-GAMES-MOKA -t upload
-pio run -e WAVESHARE-S3-TOUCH-LCD-3_5-GAMES-MOKA -t upload
-```
+The boards with an SD card slot (JC3248W535, Waveshare 3.5B and 3.5) include a Game Boy
+emulator ([Peanut-GB](https://github.com/deltabeard/Peanut-GB), MIT), built in with
+`-DMOKA_GAMEBOY` in their environments. Swipe down on the main screen: it plays original
+Game Boy `.gb` files from the root of the SD card, and two boards can link over ESP-NOW
+with a 4-digit PIN. Controls are on the touchscreen; swipe up on the picture to leave.
+The WT32-SC01 has no Game Boy: no card slot or PSRAM, and its flash is full.
 
 The Waveshare 3.5 sends the whole screen over a 40 MHz SPI bus (about 60 ms a frame),
 so it shows fewer frames than the QSPI boards. The game still runs at full speed and

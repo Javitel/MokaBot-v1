@@ -104,6 +104,10 @@ int ui_get_volume(void);
 int ui_get_beep_tone(void);
 int ui_get_boot_mode(void);
 int ui_get_modes_shown(void);
+// Sounds (screen: Sound tab): one BEEP_SOUND_* bit (devices/beep.hpp) on or
+// off, saved; ui_get_sounds() gives all the bits.
+void ui_set_sound(int bit, bool on);
+int ui_get_sounds(void);
 // Profile page: the list of saved brews (select, save the last brew, delete).
 void ui_open_profile_list(void);
 // Offers to save the brew that just ended into a slot (A / B / C).
@@ -155,6 +159,9 @@ typedef void (*ui_action_t)(void);
 // Question box with OK (labelled ok_text, red when danger) and Cancel; OK
 // calls on_ok. text must stay valid while the box is shown.
 void ui_confirm(const char * text, const char * ok_text, bool danger, ui_action_t on_ok);
+// The extraction time-limit question (see moka.hpp): seconds left to answer
+// (0 hides it), the "+N s" extension and the brew's status (a line or two).
+void ui_show_time_limit(int seconds, int extendSeconds, const char * status);
 // Asks before forgetting the saved WiFi network (long press on the network
 // button); "Forget" calls ui_forget_wifi_confirmed().
 void ui_ask_forget_wifi(void);

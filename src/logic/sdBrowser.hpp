@@ -17,6 +17,8 @@
 // Errors: 503 without a card, 400 for a bad path, 404, 409 (the brew file
 // being written), 500 when the card fails; the body says why.
 
+#include <Arduino.h>
+
 class WebServer;
 
 // Registers the routes (nothing on boards without a card slot).
@@ -31,3 +33,14 @@ void sdBrowserRegister(WebServer *server);
 // (it may run into the end of another line: search for "SDLS," / "SDGET,").
 // Errors: SDERR,<reason>.
 void sdSerialCommand(const char *args);
+
+// The saved brews for the brew page (apiHandle: web and Bluetooth alike).
+// Each returns the HTTP status and sets out to the body:
+//   sdBrewLogList: {"current":"brew-0006.log"|"","logs":[{"name","size"}...]}
+//                  newest first (200), or 503 without a card / slot.
+//   sdBrewLogRead: the text of /mokabot/<name> (brew-NNNN[-flagged].log
+//                  only), 400 for another name, 404, 413 above
+//                  BREW_LOG_READ_MAX, 503 without a card.
+#define BREW_LOG_READ_MAX (1024 * 1024)
+int sdBrewLogList(String &out);
+int sdBrewLogRead(const String &name, String &out);
