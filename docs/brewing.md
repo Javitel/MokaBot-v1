@@ -59,8 +59,10 @@ Heats the water to the **Preheat** target and holds it.
 - **Preheat limit:** the target can't go above the boiling point plus an offset
   (**−2 °C** by default, settings page → Brew), so the water never boils before you
   extract.
-- When the target is reached, the state line shows **READY** and EXTRACT becomes the
-  filled button.
+- When the temperature reaches the target itself (no margin), the state line shows
+  **READY**, EXTRACT becomes the filled button and the preheat-ready sound plays (once
+  per preheat). It stays READY while the temperature is no more than **0.4 °C** below
+  the target; below that it shows PREHEATING again until the target is reached again.
 
 ### 2. Bloom (optional)
 

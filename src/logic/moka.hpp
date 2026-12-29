@@ -82,6 +82,9 @@ int getTimeLimitQuestion();
 bool answerTimeLimit(int answer);
 // The extraction was switched to manual at the time limit.
 bool getManualTakeover();
+// Preheating and at its target: true once the temperature reaches the target,
+// kept down to 0.4 C below it (the screen's READY, the filled EXTRACT button).
+bool isPreheatReady();
 
 // PID calibration (status 4): from water at most 10 C above the room, full
 // power; the heating rate and dead time give P, I and D, refined over three

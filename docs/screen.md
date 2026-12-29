@@ -139,7 +139,7 @@ Replays a saved brew. The full story is in [Profiles](profiles.md).
 |---|---|---|
 | `OFF` | grey | Nothing running. |
 | `PREHEATING` | orange | Heating to the preheat target. |
-| `READY` | green | Preheat target reached: time to extract. |
+| `READY` | green | Preheat target reached: time to extract. Stays while within 0.4 °C below the target. |
 | `HEATING 0:40` | orange | Extracting, heating to the bloom temperature. |
 | `BLOOM 1:05` | blue | Holding the bloom. |
 | `EXTRACTING 2:30` | red | Extracting. A profile shows `elapsed / total`. |

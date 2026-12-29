@@ -611,19 +611,36 @@ static bool stopBrew(int reason, bool enabled, const char *why){
 // Checked every cycle, whatever the temperature reading: a preheat (not the
 // boiling calibration's) or an extraction (not a profile replay, which ends at
 // its saved length) that has run for its limit ends.
-// A preheat at its target (where the screen's EXTRACT button turns filled):
-// the preheat-ready sound, once per preheat. Not for the boiling calibration.
+// Preheat ready (the screen's READY and filled EXTRACT button, the
+// preheat-ready sound): only once the temperature reaches the target itself;
+// it then stays ready down to PREHEAT_READY_MARGIN below the target. Below
+// that it is preheating again until the target is reached again. The sound
+// plays the first time only, once per preheat. Not for the boiling
+// calibration.
+#define PREHEAT_READY_MARGIN 0.4
+static volatile bool preheatReady = false;
+
 static void checkPreheatReady(){
   static bool signalled = false;
-  if(mokaStatus != 1 || calibrationHeating){
-    signalled = false;
+  if(mokaStatus != 1 || calibrationHeating || current <= -50){
+    preheatReady = false;
+    if(mokaStatus != 1 || calibrationHeating) signalled = false;
     return;
   }
-  if(!signalled && current > -50 && current >= getTargetHeatingTemp() - 0.5){
-    signalled = true;
-    beepPreheatReady();
+  double target = getTargetHeatingTemp();
+  if(!preheatReady && current >= target){
+    preheatReady = true;
+    if(!signalled){
+      signalled = true;
+      beepPreheatReady();
+    }
+  }
+  else if(preheatReady && current < target - PREHEAT_READY_MARGIN){
+    preheatReady = false;
   }
 }
+
+bool isPreheatReady(){ return preheatReady; }
 
 static void checkTimeLimits(){
   double limit = 0;

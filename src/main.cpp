@@ -316,7 +316,7 @@ void calculateLabels(void *param){
     char clock[24];
     if(isCalibrationHeating()){ stateText = "CALIBRATING"; stateColor = STATE_ORANGE; }
     else if(status == 1){
-      bool ready = currentTemp >= getTargetHeatingTemp() - 0.5;
+      bool ready = isPreheatReady();
       stateText = ready ? "READY" : "PREHEATING";
       stateColor = ready ? STATE_GREEN : STATE_ORANGE;
     }
@@ -424,7 +424,7 @@ void calculateLabels(void *param){
       else preheatButton = status == 0 ? ACTION_FILLED : ACTION_OUTLINED;
       if(status == 2) mainButton = bloomPending ? ACTION_FILLED : ACTION_DISABLED;
       else if(status == 3 || status == 4 || !tempValid) mainButton = ACTION_DISABLED;
-      else if(status == 1) mainButton = currentTemp >= getTargetHeatingTemp() - 0.5 ? ACTION_FILLED : ACTION_OUTLINED;
+      else if(status == 1) mainButton = isPreheatReady() ? ACTION_FILLED : ACTION_OUTLINED;
       else mainButton = ACTION_OUTLINED;   // from cold is possible; PREHEAT is the next step
       if(bloomPending) extractText = "SKIP BLOOM";
     }
