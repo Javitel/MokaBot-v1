@@ -1,6 +1,6 @@
 {
   "name": "MokaBot (Guition JC3248W535)",
-  "version": "1.1.6-Beta",
+  "version": "1.1.7-Beta",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -19,7 +19,7 @@
           "offset": 57344
         },
         {
-          "path": "jc3248w535.bin?v=97a0f417a2f9",
+          "path": "jc3248w535.bin?v=37379c5dd5ea",
           "offset": 65536
         }
       ]
